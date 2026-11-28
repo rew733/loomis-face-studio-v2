@@ -152,6 +152,39 @@ enum class PaperScalePreset(
     LIFE_SIZE("حجم طبيعي", "رأس 22 سم", 21.0f, 29.7f, fixedHeadHeightCm = 22.0f)
 }
 
+data class HeadBounds(
+    val topY: Float,
+    val bottomY: Float,
+    val leftX: Float,
+    val rightX: Float
+) {
+    val centerX: Float get() = (leftX + rightX) * 0.5f
+    val centerY: Float get() = (topY + bottomY) * 0.5f
+    val topLeft: NormalizedPoint get() = NormalizedPoint(leftX, topY)
+    val topRight: NormalizedPoint get() = NormalizedPoint(rightX, topY)
+    val bottomLeft: NormalizedPoint get() = NormalizedPoint(leftX, bottomY)
+    val bottomRight: NormalizedPoint get() = NormalizedPoint(rightX, bottomY)
+}
+
+data class MeasurementRulerSegment(
+    val start: NormalizedPoint,
+    val end: NormalizedPoint,
+    val labelAr: String,
+    val isSecondary: Boolean = false
+)
+
+data class HighlightedMeasurement(
+    val id: String,
+    val titleAr: String,
+    val valueLabelAr: String,
+    val subtitleAr: String,
+    val segments: List<MeasurementRulerSegment>,
+    val showHeadBoundsBox: Boolean = false,
+    val circleCenter: NormalizedPoint? = null,
+    val circleRadiusX: Float? = null,
+    val circleRadiusY: Float? = null
+)
+
 data class DrawingScaleMetrics(
     val widthCm: Float,
     val heightCm: Float,
@@ -162,6 +195,48 @@ data class DrawingScaleMetrics(
 
     fun distanceCm(a: NormalizedPoint, b: NormalizedPoint): Float =
         kotlin.math.hypot((b.x - a.x) * widthCm, (b.y - a.y) * heightCm)
+
+    fun headHeightCm(bounds: HeadBounds): Float =
+        ((bounds.bottomY - bounds.topY) * heightCm).coerceAtLeast(0.1f)
+
+    fun headWidthCm(bounds: HeadBounds): Float =
+        ((bounds.rightX - bounds.leftX) * widthCm).coerceAtLeast(0.1f)
+
+    fun fromHeadTopCm(p: NormalizedPoint, bounds: HeadBounds): Float =
+        ((p.y - bounds.topY) * heightCm).coerceAtLeast(0f)
+
+    fun toHeadChinCm(p: NormalizedPoint, bounds: HeadBounds): Float =
+        ((bounds.bottomY - p.y) * heightCm).coerceAtLeast(0f)
+
+    fun fromHeadLeftCm(p: NormalizedPoint, bounds: HeadBounds): Float =
+        ((p.x - bounds.leftX) * widthCm).coerceAtLeast(0f)
+
+    fun fromHeadRightCm(p: NormalizedPoint, bounds: HeadBounds): Float =
+        ((bounds.rightX - p.x) * widthCm).coerceAtLeast(0f)
+
+    fun toHeadVerticalLabelAr(p: NormalizedPoint, bounds: HeadBounds): String =
+        String.format(
+            java.util.Locale.US,
+            "من أعلى الرأس: %.1f سم  •  للذقن: %.1f سم",
+            fromHeadTopCm(p, bounds),
+            toHeadChinCm(p, bounds)
+        )
+
+    fun toHeadSidesLabelAr(p: NormalizedPoint, bounds: HeadBounds): String =
+        String.format(
+            java.util.Locale.US,
+            "من الجانب الأيسر: %.1f سم  •  من الأيمن: %.1f سم",
+            fromHeadLeftCm(p, bounds),
+            fromHeadRightCm(p, bounds)
+        )
+
+    fun toCompactHeadCmLabel(p: NormalizedPoint, bounds: HeadBounds): String =
+        String.format(
+            java.util.Locale.US,
+            "أعلى %.1f • يسار %.1f سم",
+            fromHeadTopCm(p, bounds),
+            fromHeadLeftCm(p, bounds)
+        )
 
     fun toCmCoordLabel(p: NormalizedPoint): String =
         String.format(java.util.Locale.US, "X: %.1f سم  •  Y: %.1f سم", xCm(p), yCm(p))
@@ -205,16 +280,44 @@ data class PortraitAnalysisResult(
     val measurements: List<ProportionMeasurement>,
     val steps: List<DrawingStep>
 ) {
+    fun computeHeadBounds(): HeadBounds {
+        val topY = listOfNotNull(
+            landmarkMap["topOfHead"]?.y,
+            loomis.sphereCenter.y - loomis.sphereRadiusY
+        ).minOrNull()?.coerceIn(0.01f, 0.90f) ?: 0.15f
+
+        val bottomY = listOfNotNull(
+            landmarkMap["chinTip"]?.y,
+            loomis.chinLine.start.y,
+            loomis.chinLine.end.y
+        ).maxOrNull()?.coerceIn((topY + 0.08f).coerceAtMost(0.98f), 0.99f) ?: 0.85f
+
+        val leftX = listOfNotNull(
+            landmarkMap["leftCheekbone"]?.x,
+            landmarkMap["leftJawCorner"]?.x,
+            landmarkMap["leftEyeOuter"]?.x,
+            loomis.sphereCenter.x - loomis.sphereRadiusX
+        ).minOrNull()?.coerceIn(0.01f, 0.90f) ?: 0.25f
+
+        val rightX = listOfNotNull(
+            landmarkMap["rightCheekbone"]?.x,
+            landmarkMap["rightJawCorner"]?.x,
+            landmarkMap["rightEyeOuter"]?.x,
+            loomis.sphereCenter.x + loomis.sphereRadiusX
+        ).maxOrNull()?.coerceIn((leftX + 0.08f).coerceAtMost(0.98f), 0.99f) ?: 0.75f
+
+        return HeadBounds(topY = topY, bottomY = bottomY, leftX = leftX, rightX = rightX)
+    }
+
     fun computeDrawingScale(
         preset: PaperScalePreset = PaperScalePreset.A4,
         customHeadHeightCm: Float? = null
     ): DrawingScaleMetrics {
         val ar = imageAspectRatio.coerceIn(0.35f, 2.8f)
+        val bounds = computeHeadBounds()
         val targetHeadH = customHeadHeightCm ?: preset.fixedHeadHeightCm
         if (targetHeadH != null) {
-            val top = landmarkMap["topOfHead"] ?: NormalizedPoint(0.5f, 0.2f)
-            val chin = landmarkMap["chinTip"] ?: NormalizedPoint(0.5f, 0.8f)
-            val headNormY = kotlin.math.hypot((chin.x - top.x) * ar, (chin.y - top.y)).coerceAtLeast(0.12f)
+            val headNormY = (bounds.bottomY - bounds.topY).coerceAtLeast(0.12f)
             val heightCm = (targetHeadH / headNormY).coerceIn(10f, 120f)
             val widthCm = heightCm * ar
             val label = if (customHeadHeightCm != null) {
@@ -233,6 +336,49 @@ data class PortraitAnalysisResult(
             heightCm = fitH,
             scaleLabelAr = "${preset.titleAr} (منطقة الرسم ${String.format(java.util.Locale.US, "%.1f × %.1f سم", fitW, fitH)})"
         )
+    }
+
+    fun liveStepCueCm(stage: Int, scale: DrawingScaleMetrics): String {
+        val bounds = computeHeadBounds()
+        val headH = scale.headHeightCm(bounds)
+        val headW = scale.headWidthCm(bounds)
+        val sphereDiameterCm = (loomis.sphereRadiusX * scale.widthCm) + (loomis.sphereRadiusY * scale.heightCm)
+        val hairline = landmarkMap["hairlineCenter"] ?: NormalizedPoint(bounds.centerX, bounds.topY + 0.1f)
+        val glabella = landmarkMap["glabella"] ?: NormalizedPoint(bounds.centerX, bounds.centerY)
+        val noseBase = landmarkMap["noseBaseCenter"] ?: NormalizedPoint(bounds.centerX, bounds.centerY + 0.15f)
+        val chinTip = landmarkMap["chinTip"] ?: NormalizedPoint(bounds.centerX, bounds.bottomY)
+        val upperThird = scale.distanceCm(hairline, glabella)
+        val middleThird = scale.distanceCm(glabella, noseBase)
+        val lowerThird = scale.distanceCm(noseBase, chinTip)
+        val leftJaw = landmarkMap["leftJawCorner"]
+        val rightJaw = landmarkMap["rightJawCorner"]
+        val jawWidth = if (leftJaw != null && rightJaw != null) scale.distanceCm(leftJaw, rightJaw) else headW * 0.72f
+        val leftEyeOuter = landmarkMap["leftEyeOuter"]
+        val leftEyeInner = landmarkMap["leftEyeInner"]
+        val rightEyeInner = landmarkMap["rightEyeInner"]
+        val rightEyeOuter = landmarkMap["rightEyeOuter"]
+        val avgEye = if (leftEyeOuter != null && leftEyeInner != null && rightEyeInner != null && rightEyeOuter != null) {
+            (scale.distanceCm(leftEyeOuter, leftEyeInner) + scale.distanceCm(rightEyeInner, rightEyeOuter)) * 0.5f
+        } else {
+            headW * 0.18f
+        }
+        val eyeGap = if (leftEyeInner != null && rightEyeInner != null) scale.distanceCm(leftEyeInner, rightEyeInner) else avgEye
+        val noseLeft = landmarkMap["noseLeftWing"]
+        val noseRight = landmarkMap["noseRightWing"]
+        val noseW = if (noseLeft != null && noseRight != null) scale.distanceCm(noseLeft, noseRight) else eyeGap
+        val mouthLeft = landmarkMap["mouthLeftCorner"]
+        val mouthRight = landmarkMap["mouthRightCorner"]
+        val mouthW = if (mouthLeft != null && mouthRight != null) scale.distanceCm(mouthLeft, mouthRight) else avgEye * 1.6f
+
+        return when (stage) {
+            1 -> String.format(java.util.Locale.US, "حدود الرأس: %.1f × %.1f سم • قطر الدائرة: %.1f سم", headW, headH, sphereDiameterCm)
+            2 -> String.format(java.util.Locale.US, "عرض الرأس: %.1f سم • ميل العينين: %+.1f°", headW, tiltDegrees)
+            3 -> String.format(java.util.Locale.US, "الجبهة %.1f سم • الأنف %.1f سم • الذقن %.1f سم", upperThird, middleThird, lowerThird)
+            4 -> String.format(java.util.Locale.US, "أعلى الرأس للذقن: %.1f سم • عرض الفك: %.1f سم", headH, jawWidth)
+            5 -> String.format(java.util.Locale.US, "عرض العين: %.1f سم • بين العينين: %.1f سم", avgEye, eyeGap)
+            6 -> String.format(java.util.Locale.US, "عرض الأنف: %.1f سم • عرض الفم: %.1f سم", noseW, mouthW)
+            else -> String.format(java.util.Locale.US, "إطار الرأس الكامل: %.1f × %.1f سم", headW, headH)
+        }
     }
 }
 

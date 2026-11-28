@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.DrawingScaleMetrics
 import com.example.model.PortraitAnalysisResult
 import com.example.ui.theme.AtelierOverlayColors
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -139,6 +140,7 @@ fun LoomisInteractiveGuideOverlay(
     photoOpacity: Float,
     onGuideStateChange: (LoomisGuideState) -> Unit,
     onResetGuide: () -> Unit,
+    drawingScale: DrawingScaleMetrics? = null,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -400,6 +402,18 @@ fun LoomisInteractiveGuideOverlay(
                     else -> "ثلاثة أرباع"
                 }
 
+                val effectiveScale = remember(drawingScale, bitmap) {
+                    if (drawingScale != null) {
+                        drawingScale
+                    } else {
+                        val ar = (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.35f, 2.8f)
+                        val fitH = min(27.7f, 19.0f / ar)
+                        DrawingScaleMetrics(widthCm = fitH * ar, heightCm = fitH, scaleLabelAr = "ورقة A4")
+                    }
+                }
+                val radiusCm = guideState.radius * min(effectiveScale.widthCm, effectiveScale.heightCm)
+                val diameterCm = radiusCm * 2f
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -408,14 +422,16 @@ fun LoomisInteractiveGuideOverlay(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "%s  •  R:%.0f%%  Yaw:%+.0f°",
+                            "%s  •  قطر %.1f سم (نق %.1f سم)  •  Yaw %+.0f°",
                             poseSummaryAr,
-                            guideState.radius * 100f,
+                            diameterCm,
+                            radiusCm,
                             guideState.yaw * 90f
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
                     )
 
                     FilledTonalIconButton(

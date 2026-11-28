@@ -133,7 +133,9 @@ class MainActivity : ComponentActivity() {
                             onOpenTutorialMode = atelierViewModel::openTutorialMode,
                             onOpenEngineSettings = atelierViewModel::openEngineSettings,
                             onSelectPaperScalePreset = atelierViewModel::selectPaperScalePreset,
-                            onCustomHeadHeightChange = atelierViewModel::updateCustomHeadHeightCm
+                            onCustomHeadHeightChange = atelierViewModel::updateCustomHeadHeightCm,
+                            onInspectMeasurementOnCanvas = atelierViewModel::inspectMeasurementOnCanvas,
+                            onClearHighlightedMeasurement = atelierViewModel::clearHighlightedMeasurement
                         )
                     }
                 }

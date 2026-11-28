@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RotateRight
@@ -45,20 +46,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DrawingScaleMetrics
+import com.example.model.HeadBounds
+import com.example.model.HighlightedMeasurement
 import com.example.model.LandmarkCategory
 import com.example.model.LandmarkPoint
+import com.example.model.MeasurementRulerSegment
 import com.example.model.NormalizedPoint
 import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
-import com.example.model.ProportionMeasurement
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAtelierOverlayColors
 import java.util.Locale
+import kotlin.math.abs
 
 private data class RulerDimensionItem(
+    val id: String,
     val titleAr: String,
     val valueCm: Float,
-    val noteAr: String
+    val noteAr: String,
+    val highlight: HighlightedMeasurement
+)
+
+private data class InteractiveBalanceMetric(
+    val id: String,
+    val titleAr: String,
+    val measuredValueCm: String,
+    val idealReferenceCm: String,
+    val explanationAr: String,
+    val balanceScore: Float,
+    val highlight: HighlightedMeasurement
 )
 
 @Composable
@@ -70,11 +86,13 @@ fun MeasurementsPanel(
     onSelectPaperScalePreset: (PaperScalePreset) -> Unit,
     onCustomHeadHeightChange: (Float) -> Unit,
     onInspectLandmarkOnCanvas: (String) -> Unit,
+    onInspectMeasurementOnCanvas: (HighlightedMeasurement) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
     var selectedCategory by remember { mutableStateOf<LandmarkCategory?>(null) }
 
+    val headBounds = remember(analysis) { analysis.computeHeadBounds() }
     val drawingScale = remember(analysis, paperScalePreset, customHeadHeightCm) {
         analysis.computeDrawingScale(
             preset = paperScalePreset,
@@ -83,26 +101,31 @@ fun MeasurementsPanel(
     }
 
     val pts = analysis.landmarkMap
-    val topOfHead = pts["topOfHead"] ?: NormalizedPoint(0.5f, 0.2f)
-    val hairline = pts["hairlineCenter"] ?: NormalizedPoint(0.5f, 0.3f)
-    val glabella = pts["glabella"] ?: NormalizedPoint(0.5f, 0.45f)
-    val noseBase = pts["noseBaseCenter"] ?: NormalizedPoint(0.5f, 0.62f)
-    val chinTip = pts["chinTip"] ?: NormalizedPoint(0.5f, 0.80f)
-    val leftEyeOuter = pts["leftEyeOuter"]
-    val leftEyeInner = pts["leftEyeInner"]
-    val rightEyeInner = pts["rightEyeInner"]
-    val rightEyeOuter = pts["rightEyeOuter"]
-    val noseLeftWing = pts["noseLeftWing"]
-    val noseRightWing = pts["noseRightWing"]
-    val mouthLeft = pts["mouthLeftCorner"]
-    val mouthRight = pts["mouthRightCorner"]
-    val leftCheek = pts["leftCheekbone"]
-    val rightCheek = pts["rightCheekbone"]
-    val leftJaw = pts["leftJawCorner"]
-    val rightJaw = pts["rightJawCorner"]
+    val topOfHead = pts["topOfHead"] ?: NormalizedPoint(headBounds.centerX, headBounds.topY)
+    val hairline = pts["hairlineCenter"] ?: NormalizedPoint(headBounds.centerX, headBounds.topY + 0.1f)
+    val glabella = pts["glabella"] ?: NormalizedPoint(headBounds.centerX, headBounds.centerY)
+    val noseBase = pts["noseBaseCenter"] ?: NormalizedPoint(headBounds.centerX, headBounds.centerY + 0.16f)
+    val chinTip = pts["chinTip"] ?: NormalizedPoint(headBounds.centerX, headBounds.bottomY)
+    val leftEyeOuter = pts["leftEyeOuter"] ?: NormalizedPoint(headBounds.leftX + 0.08f, glabella.y + 0.05f)
+    val leftEyeCenter = pts["leftEyeCenter"] ?: NormalizedPoint(headBounds.leftX + 0.14f, glabella.y + 0.05f)
+    val leftEyeInner = pts["leftEyeInner"] ?: NormalizedPoint(headBounds.centerX - 0.06f, glabella.y + 0.05f)
+    val rightEyeInner = pts["rightEyeInner"] ?: NormalizedPoint(headBounds.centerX + 0.06f, glabella.y + 0.05f)
+    val rightEyeCenter = pts["rightEyeCenter"] ?: NormalizedPoint(headBounds.rightX - 0.14f, glabella.y + 0.05f)
+    val rightEyeOuter = pts["rightEyeOuter"] ?: NormalizedPoint(headBounds.rightX - 0.08f, glabella.y + 0.05f)
+    val noseLeftWing = pts["noseLeftWing"] ?: NormalizedPoint(headBounds.centerX - 0.06f, noseBase.y)
+    val noseRightWing = pts["noseRightWing"] ?: NormalizedPoint(headBounds.centerX + 0.06f, noseBase.y)
+    val mouthLeft = pts["mouthLeftCorner"] ?: NormalizedPoint(headBounds.centerX - 0.10f, noseBase.y + 0.10f)
+    val mouthRight = pts["mouthRightCorner"] ?: NormalizedPoint(headBounds.centerX + 0.10f, noseBase.y + 0.10f)
+    val leftCheek = pts["leftCheekbone"] ?: NormalizedPoint(headBounds.leftX, glabella.y + 0.12f)
+    val rightCheek = pts["rightCheekbone"] ?: NormalizedPoint(headBounds.rightX, glabella.y + 0.12f)
+    val leftJaw = pts["leftJawCorner"] ?: NormalizedPoint(headBounds.leftX + 0.04f, mouthLeft.y + 0.04f)
+    val rightJaw = pts["rightJawCorner"] ?: NormalizedPoint(headBounds.rightX - 0.04f, mouthRight.y + 0.04f)
 
-    val totalHeadHeightCm = remember(drawingScale, topOfHead, chinTip) {
-        drawingScale.distanceCm(topOfHead, chinTip)
+    val totalHeadHeightCm = remember(drawingScale, headBounds) {
+        drawingScale.headHeightCm(headBounds)
+    }
+    val totalHeadWidthCm = remember(drawingScale, headBounds) {
+        drawingScale.headWidthCm(headBounds)
     }
     val upperThirdCm = remember(drawingScale, hairline, glabella) {
         drawingScale.distanceCm(hairline, glabella)
@@ -118,78 +141,304 @@ fun MeasurementsPanel(
             (analysis.loomis.sphereRadiusY * drawingScale.heightCm))
     }
 
-    val rulerDimensions = remember(drawingScale, analysis) {
-        val avgEyeCm = if (leftEyeOuter != null && leftEyeInner != null && rightEyeInner != null && rightEyeOuter != null) {
-            (drawingScale.distanceCm(leftEyeOuter, leftEyeInner) + drawingScale.distanceCm(rightEyeInner, rightEyeOuter)) * 0.5f
-        } else {
-            totalHeadHeightCm * 0.14f
-        }
-        val eyeGapCm = if (leftEyeInner != null && rightEyeInner != null) {
-            drawingScale.distanceCm(leftEyeInner, rightEyeInner)
-        } else {
-            avgEyeCm
-        }
-        val noseWidthCm = if (noseLeftWing != null && noseRightWing != null) {
-            drawingScale.distanceCm(noseLeftWing, noseRightWing)
-        } else {
-            eyeGapCm
-        }
-        val mouthWidthCm = if (mouthLeft != null && mouthRight != null) {
-            drawingScale.distanceCm(mouthLeft, mouthRight)
-        } else {
-            avgEyeCm * 1.6f
-        }
-        val faceWidthCm = if (leftCheek != null && rightCheek != null) {
-            drawingScale.distanceCm(leftCheek, rightCheek)
-        } else {
-            totalHeadHeightCm * 0.68f
-        }
-        val jawWidthCm = if (leftJaw != null && rightJaw != null) {
-            drawingScale.distanceCm(leftJaw, rightJaw)
-        } else {
-            faceWidthCm * 0.78f
-        }
+    val headBoundsHighlight = remember(drawingScale, headBounds, totalHeadHeightCm, totalHeadWidthCm) {
+        val hStr = String.format(Locale.US, "%.1f سم", totalHeadHeightCm)
+        val wStr = String.format(Locale.US, "%.1f سم", totalHeadWidthCm)
+        HighlightedMeasurement(
+            id = "head_bounds_box",
+            titleAr = "حدود الرأس الكاملة (الأعلى للذقن والجانبين)",
+            valueLabelAr = String.format(Locale.US, "طول %.1f × عرض %.1f سم", totalHeadHeightCm, totalHeadWidthCm),
+            subtitleAr = "ابدأ برسم هذا المستطيل على ورقتك لتحديد حدود الرأس من أعلى الجمجمة للذقن ومن الجانب الأيسر للأيمن.",
+            showHeadBoundsBox = true,
+            segments = listOf(
+                MeasurementRulerSegment(
+                    start = NormalizedPoint(headBounds.centerX, headBounds.topY),
+                    end = NormalizedPoint(headBounds.centerX, headBounds.bottomY),
+                    labelAr = "الطول $hStr",
+                    isSecondary = false
+                ),
+                MeasurementRulerSegment(
+                    start = NormalizedPoint(headBounds.leftX, headBounds.centerY),
+                    end = NormalizedPoint(headBounds.rightX, headBounds.centerY),
+                    labelAr = "العرض $wStr",
+                    isSecondary = true
+                )
+            )
+        )
+    }
+
+    val rulerDimensions = remember(drawingScale, analysis, headBounds) {
+        val leftEyeCm = drawingScale.distanceCm(leftEyeOuter, leftEyeInner)
+        val rightEyeCm = drawingScale.distanceCm(rightEyeInner, rightEyeOuter)
+        val avgEyeCm = (leftEyeCm + rightEyeCm) * 0.5f
+        val eyeGapCm = drawingScale.distanceCm(leftEyeInner, rightEyeInner)
+        val noseWidthCm = drawingScale.distanceCm(noseLeftWing, noseRightWing)
+        val mouthWidthCm = drawingScale.distanceCm(mouthLeft, mouthRight)
+        val faceWidthCm = drawingScale.distanceCm(leftCheek, rightCheek)
+        val jawWidthCm = drawingScale.distanceCm(leftJaw, rightJaw)
+        val sc = analysis.loomis.sphereCenter
+        val srx = analysis.loomis.sphereRadiusX
+        val sry = analysis.loomis.sphereRadiusY
+
+        fun fmt(v: Float) = String.format(Locale.US, "%.1f سم", v)
 
         listOf(
             RulerDimensionItem(
+                id = "head_height",
                 titleAr = "الطول الكلي للرأس",
                 valueCm = totalHeadHeightCm,
-                noteAr = "من قمة الجمجمة حتى طرف الذقن"
+                noteAr = "من أعلى الرأس حتى طرف الذقن",
+                highlight = HighlightedMeasurement(
+                    id = "head_height",
+                    titleAr = "الطول الكلي للرأس (من الأعلى للذقن)",
+                    valueLabelAr = fmt(totalHeadHeightCm),
+                    subtitleAr = "المسافة العمودية الكاملة من قمة الجمجمة إلى طرف الذقن.",
+                    showHeadBoundsBox = true,
+                    segments = listOf(
+                        MeasurementRulerSegment(
+                            start = NormalizedPoint(topOfHead.x, headBounds.topY),
+                            end = NormalizedPoint(chinTip.x, headBounds.bottomY),
+                            labelAr = fmt(totalHeadHeightCm)
+                        )
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "loomis_diameter",
                 titleAr = "قطر دائرة لوميس",
                 valueCm = sphereDiameterCm,
-                noteAr = String.format(Locale.US, "نصف القطر: %.1f سم", sphereDiameterCm * 0.5f)
+                noteAr = String.format(Locale.US, "نصف القطر: %.1f سم", sphereDiameterCm * 0.5f),
+                highlight = HighlightedMeasurement(
+                    id = "loomis_diameter",
+                    titleAr = "قطر دائرة لوميس القحفية",
+                    valueLabelAr = fmt(sphereDiameterCm),
+                    subtitleAr = String.format(Locale.US, "افتح الفرجار أو المسطرة بنصف قطر %.1f سم لرسم الكرة القحفية.", sphereDiameterCm * 0.5f),
+                    circleCenter = sc,
+                    circleRadiusX = srx,
+                    circleRadiusY = sry,
+                    segments = listOf(
+                        MeasurementRulerSegment(
+                            start = NormalizedPoint((sc.x - srx).coerceAtLeast(0.01f), sc.y),
+                            end = NormalizedPoint((sc.x + srx).coerceAtMost(0.99f), sc.y),
+                            labelAr = "القطر ${fmt(sphereDiameterCm)}"
+                        )
+                    )
+                )
             ),
             RulerDimensionItem(
-                titleAr = "عرض الوجه (الوجنتان)",
+                id = "face_width",
+                titleAr = "عرض الوجه (الجانبين)",
                 valueCm = faceWidthCm,
-                noteAr = "أعرض مسافة أفقية للوجه"
+                noteAr = "المسافة الأفقية بين الوجنتين",
+                highlight = HighlightedMeasurement(
+                    id = "face_width",
+                    titleAr = "عرض الوجه بين الوجنتين",
+                    valueLabelAr = fmt(faceWidthCm),
+                    subtitleAr = "المسافة الأفقية من عظمة الوجنة اليسرى إلى اليمنى.",
+                    showHeadBoundsBox = true,
+                    segments = listOf(
+                        MeasurementRulerSegment(leftCheek, rightCheek, fmt(faceWidthCm))
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "eye_width",
                 titleAr = "عرض العين الواحدة",
                 valueCm = avgEyeCm,
-                noteAr = "وحدة القياس الكلاسيكية للوجه"
+                noteAr = "وحدة القياس الكلاسيكية للوجه",
+                highlight = HighlightedMeasurement(
+                    id = "eye_width",
+                    titleAr = "عرض العين الواحدة",
+                    valueLabelAr = fmt(avgEyeCm),
+                    subtitleAr = String.format(Locale.US, "العين اليسرى %.1f سم • العين اليمنى %.1f سم.", leftEyeCm, rightEyeCm),
+                    segments = listOf(
+                        MeasurementRulerSegment(leftEyeOuter, leftEyeInner, fmt(leftEyeCm), isSecondary = false),
+                        MeasurementRulerSegment(rightEyeInner, rightEyeOuter, fmt(rightEyeCm), isSecondary = true)
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "inter_eye_gap",
                 titleAr = "المسافة بين العينين",
                 valueCm = eyeGapCm,
-                noteAr = "بين الزاويتين الداخليتين"
+                noteAr = "بين الزاويتين الداخليتين",
+                highlight = HighlightedMeasurement(
+                    id = "inter_eye_gap",
+                    titleAr = "المسافة بين العينين",
+                    valueLabelAr = fmt(eyeGapCm),
+                    subtitleAr = "المسافة الأفقية بين الزاوية الداخلية للعين اليسرى واليمنى.",
+                    segments = listOf(
+                        MeasurementRulerSegment(leftEyeInner, rightEyeInner, fmt(eyeGapCm))
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "nose_width",
                 titleAr = "عرض الأنف",
                 valueCm = noseWidthCm,
-                noteAr = "بين جناحي الأنف الأيمن والأيسر"
+                noteAr = "بين جناحي الأنف الأيمن والأيسر",
+                highlight = HighlightedMeasurement(
+                    id = "nose_width",
+                    titleAr = "عرض الأنف (بين الجناحين)",
+                    valueLabelAr = fmt(noseWidthCm),
+                    subtitleAr = "المسافة الأفقية بين أقصى طرفي جناحي الأنف.",
+                    segments = listOf(
+                        MeasurementRulerSegment(noseLeftWing, noseRightWing, fmt(noseWidthCm))
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "mouth_width",
                 titleAr = "عرض الفم",
                 valueCm = mouthWidthCm,
-                noteAr = "من زاوية الفم اليسرى إلى اليمنى"
+                noteAr = "من زاوية الفم اليسرى إلى اليمنى",
+                highlight = HighlightedMeasurement(
+                    id = "mouth_width",
+                    titleAr = "عرض الفم بين الزاويتين",
+                    valueLabelAr = fmt(mouthWidthCm),
+                    subtitleAr = "المسافة الأفقية الكاملة من زاوية الفم اليسرى إلى اليمنى.",
+                    segments = listOf(
+                        MeasurementRulerSegment(mouthLeft, mouthRight, fmt(mouthWidthCm))
+                    )
+                )
             ),
             RulerDimensionItem(
+                id = "jaw_width",
                 titleAr = "عرض الفك السفلي",
                 valueCm = jawWidthCm,
-                noteAr = "بين زاويتي انكسار الفك"
+                noteAr = "بين زاويتي انكسار الفك",
+                highlight = HighlightedMeasurement(
+                    id = "jaw_width",
+                    titleAr = "عرض الفك السفلي",
+                    valueLabelAr = fmt(jawWidthCm),
+                    subtitleAr = "المسافة الأفقية بين نقطتي انكسار الفك السفلي.",
+                    segments = listOf(
+                        MeasurementRulerSegment(leftJaw, rightJaw, fmt(jawWidthCm))
+                    )
+                )
+            )
+        )
+    }
+
+    val interactiveBalanceMetrics = remember(drawingScale, analysis, headBounds) {
+        val leftEyeCm = drawingScale.distanceCm(leftEyeOuter, leftEyeInner)
+        val rightEyeCm = drawingScale.distanceCm(rightEyeInner, rightEyeOuter)
+        val avgEyeCm = ((leftEyeCm + rightEyeCm) * 0.5f).coerceAtLeast(0.1f)
+        val eyeGapCm = drawingScale.distanceCm(leftEyeInner, rightEyeInner)
+        val noseWidthCm = drawingScale.distanceCm(noseLeftWing, noseRightWing)
+        val mouthWidthCm = drawingScale.distanceCm(mouthLeft, mouthRight)
+        val pupilDistCm = drawingScale.distanceCm(leftEyeCenter, rightEyeCenter).coerceAtLeast(0.1f)
+        val avgThirdCm = (upperThirdCm + middleThirdCm + lowerThirdCm) / 3f
+        val idealHeadWidthCm = totalHeadHeightCm / 1.45f
+        val eyeVerticalDiffCm = abs(rightEyeCenter.y - leftEyeCenter.y) * drawingScale.heightCm
+
+        val rawScores = analysis.measurements.map { it.balanceScore }
+        fun scoreAt(i: Int) = rawScores.getOrElse(i) { 0.8f }
+        fun fmt(v: Float) = String.format(Locale.US, "%.1f سم", v)
+
+        listOf(
+            InteractiveBalanceMetric(
+                id = "balance_thirds",
+                titleAr = "توازن الأثلاث الكلاسيكية",
+                measuredValueCm = String.format(Locale.US, "%.1f / %.1f / %.1f سم", upperThirdCm, middleThirdCm, lowerThirdCm),
+                idealReferenceCm = String.format(Locale.US, "متوسط كل ثلث: %.1f سم", avgThirdCm),
+                explanationAr = "أطوال الجبهة والأنف والذقن بالسنتيمتر. اضغط لرؤية الأثلاث الثلاثة بالمسطرة على الوجه.",
+                balanceScore = scoreAt(0),
+                highlight = HighlightedMeasurement(
+                    id = "balance_thirds",
+                    titleAr = "توازن الأثلاث الكلاسيكية",
+                    valueLabelAr = String.format(Locale.US, "%.1f / %.1f / %.1f سم", upperThirdCm, middleThirdCm, lowerThirdCm),
+                    subtitleAr = "الجبهة ← الأنف ← الذقن على المحور العمودي للوجه.",
+                    segments = listOf(
+                        MeasurementRulerSegment(hairline, glabella, "الجبهة ${fmt(upperThirdCm)}", isSecondary = false),
+                        MeasurementRulerSegment(glabella, noseBase, "الأنف ${fmt(middleThirdCm)}", isSecondary = true),
+                        MeasurementRulerSegment(noseBase, chinTip, "الذقن ${fmt(lowerThirdCm)}", isSecondary = false)
+                    )
+                )
+            ),
+            InteractiveBalanceMetric(
+                id = "balance_inter_eye",
+                titleAr = "المسافة بين العينين مقارنة بعرض العين",
+                measuredValueCm = String.format(Locale.US, "التباعد %.1f سم • العين %.1f سم", eyeGapCm, avgEyeCm),
+                idealReferenceCm = String.format(Locale.US, "المثالي المساوي لعرض العين: %.1f سم", avgEyeCm),
+                explanationAr = "قارن عرض العين الواحدة بالمسافة الفاصلة بين الزاويتين الداخليتين مباشرة بالسنتيمتر.",
+                balanceScore = scoreAt(1),
+                highlight = HighlightedMeasurement(
+                    id = "balance_inter_eye",
+                    titleAr = "التباعد بين العينين مقابل عرض العين",
+                    valueLabelAr = String.format(Locale.US, "%.1f سم مقابل %.1f سم", eyeGapCm, avgEyeCm),
+                    subtitleAr = "الخط الذهبي للمسافة بين العينين والأزرق لعرض العين الواحدة.",
+                    segments = listOf(
+                        MeasurementRulerSegment(leftEyeInner, rightEyeInner, "بين العينين ${fmt(eyeGapCm)}", isSecondary = false),
+                        MeasurementRulerSegment(leftEyeOuter, leftEyeInner, "العين ${fmt(leftEyeCm)}", isSecondary = true)
+                    )
+                )
+            ),
+            InteractiveBalanceMetric(
+                id = "balance_nose_vs_eye_gap",
+                titleAr = "عرض الأنف مقابل تباعد العينين",
+                measuredValueCm = String.format(Locale.US, "الأنف %.1f سم • التباعد %.1f سم", noseWidthCm, eyeGapCm),
+                idealReferenceCm = String.format(Locale.US, "المثالي المساوي لتباعد العينين: %.1f سم", eyeGapCm),
+                explanationAr = "يعرض اتساع جناحي الأنف مقارنة بالمسافة بين الزاويتين الداخليتين للعينين.",
+                balanceScore = scoreAt(2),
+                highlight = HighlightedMeasurement(
+                    id = "balance_nose_vs_eye_gap",
+                    titleAr = "عرض الأنف مقارنة بتباعد العينين",
+                    valueLabelAr = String.format(Locale.US, "الأنف %.1f سم / التباعد %.1f سم", noseWidthCm, eyeGapCm),
+                    subtitleAr = "قارن الخط الذهبي لعرض الأنف مع الخط الأزرق بين العينين.",
+                    segments = listOf(
+                        MeasurementRulerSegment(noseLeftWing, noseRightWing, "الأنف ${fmt(noseWidthCm)}", isSecondary = false),
+                        MeasurementRulerSegment(leftEyeInner, rightEyeInner, "التباعد ${fmt(eyeGapCm)}", isSecondary = true)
+                    )
+                )
+            ),
+            InteractiveBalanceMetric(
+                id = "balance_mouth_vs_pupils",
+                titleAr = "اتساع الفم مقابل البؤبؤين",
+                measuredValueCm = String.format(Locale.US, "الفم %.1f سم • البؤبؤان %.1f سم", mouthWidthCm, pupilDistCm),
+                idealReferenceCm = String.format(Locale.US, "المثالي (~92%% من البؤبؤين): %.1f سم", pupilDistCm * 0.92f),
+                explanationAr = "قارن عرض الفم بين الزاويتين بالمسافة بين مركزي بؤبؤي العينين بالسنتيمتر.",
+                balanceScore = scoreAt(3),
+                highlight = HighlightedMeasurement(
+                    id = "balance_mouth_vs_pupils",
+                    titleAr = "عرض الفم مقابل البعد بين البؤبؤين",
+                    valueLabelAr = String.format(Locale.US, "الفم %.1f سم / البؤبؤان %.1f سم", mouthWidthCm, pupilDistCm),
+                    subtitleAr = "الخط الذهبي لعرض الفم والأزرق للمسافة بين البؤبؤين.",
+                    segments = listOf(
+                        MeasurementRulerSegment(mouthLeft, mouthRight, "الفم ${fmt(mouthWidthCm)}", isSecondary = false),
+                        MeasurementRulerSegment(leftEyeCenter, rightEyeCenter, "البؤبؤان ${fmt(pupilDistCm)}", isSecondary = true)
+                    )
+                )
+            ),
+            InteractiveBalanceMetric(
+                id = "balance_head_box",
+                titleAr = "عرض الرأس مقابل طوله الكلي",
+                measuredValueCm = String.format(Locale.US, "عرض %.1f سم × طول %.1f سم", totalHeadWidthCm, totalHeadHeightCm),
+                idealReferenceCm = String.format(Locale.US, "العرض الكلاسيكي لهذا الطول: %.1f سم", idealHeadWidthCm),
+                explanationAr = "المقاس الكلي لإطار حدود الرأس من الجانبين ومن أعلى الرأس للذقن.",
+                balanceScore = scoreAt(4),
+                highlight = headBoundsHighlight
+            ),
+            InteractiveBalanceMetric(
+                id = "balance_eye_tilt",
+                titleAr = "ميل خط العينين",
+                measuredValueCm = String.format(Locale.US, "%.1f° (فرق ارتفاع %.1f سم)", analysis.tiltDegrees, eyeVerticalDiffCm),
+                idealReferenceCm = "0.0° (أفقي تماماً — فرق 0.0 سم)",
+                explanationAr = "فرق الارتفاع بالسنتيمتر بين مركز العين اليسرى واليمنى للحفاظ على توازن الخطوط الأفقية.",
+                balanceScore = scoreAt(5),
+                highlight = HighlightedMeasurement(
+                    id = "balance_eye_tilt",
+                    titleAr = "خط ميل العينين",
+                    valueLabelAr = String.format(Locale.US, "%.1f° (فرق %.1f سم)", analysis.tiltDegrees, eyeVerticalDiffCm),
+                    subtitleAr = "ارسم جميع خطوط الملامح الأفقية موازية لهذا الخط المائل.",
+                    segments = listOf(
+                        MeasurementRulerSegment(
+                            start = leftEyeOuter,
+                            end = rightEyeOuter,
+                            labelAr = String.format(Locale.US, "ميل %.1f° (فرق %.1f سم)", analysis.tiltDegrees, eyeVerticalDiffCm)
+                        )
+                    )
+                )
             )
         )
     }
@@ -289,11 +538,111 @@ fun MeasurementsPanel(
             }
         }
 
-        // 1. Direct Ruler Dimensions Grid in Centimeters
+        // 0.5 Head Bounding Box Banner Card (Top-to-Chin & Side-to-Side) — Tap to show on face!
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onInspectMeasurementOnCanvas(headBoundsHighlight) }
+                    .testTag("measurement_head_bounds_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CropFree,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "إطار حدود الرأس (مرجع المسطرة)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "عرض على الوجه",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "من أعلى الرأس للذقن",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f سم", totalHeadHeightCm),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "من الجانب الأيسر للأيمن",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f سم", totalHeadWidthCm),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "اضغط هنا أو على أي قياس بالأسفل للانتقال مباشرة إلى الوجه وتحديده بالمسطرة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 1. Direct Ruler Dimensions Grid in Centimeters (ALL clickable -> highlight on face)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "القياسات الأساسية بالمسطرة (سنتيمتر)",
+                    text = "القياسات الأساسية بالمسطرة (اضغط للتحديد على الوجه)",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -305,6 +654,7 @@ fun MeasurementsPanel(
                         pair.forEach { dim ->
                             RulerDimensionCard(
                                 item = dim,
+                                onClick = { onInspectMeasurementOnCanvas(dim.highlight) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -316,7 +666,7 @@ fun MeasurementsPanel(
             }
         }
 
-        // 2. Visual Facial Thirds Comparison Bar (Centimeters + Percent)
+        // 2. Visual Facial Thirds Comparison Bar (Clickable segments in cm)
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -329,56 +679,125 @@ fun MeasurementsPanel(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "أطوال الأثلاث الكلاسيكية بالسنتيمتر",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "أطوال الأثلاث الكلاسيكية بالسنتيمتر",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
 
                     val t = analysis.thirdsData
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(10.dp)),
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp)),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .weight(t.upperPercent.coerceAtLeast(10f))
-                                .height(28.dp)
-                                .background(overlayColors.sanguine),
+                                .weight(t.upperPercent.coerceAtLeast(15f))
+                                .height(48.dp)
+                                .background(overlayColors.sanguine)
+                                .clickable {
+                                    onInspectMeasurementOnCanvas(
+                                        HighlightedMeasurement(
+                                            id = "third_upper",
+                                            titleAr = "الثلث العلوي (الجبهة)",
+                                            valueLabelAr = String.format(Locale.US, "%.1f سم", upperThirdCm),
+                                            subtitleAr = "المسافة العمودية من منبت الشعر حتى خط الحاجبين (القطب).",
+                                            segments = listOf(
+                                                MeasurementRulerSegment(
+                                                    hairline,
+                                                    glabella,
+                                                    String.format(Locale.US, "الجبهة %.1f سم", upperThirdCm)
+                                                )
+                                            )
+                                        )
+                                    )
+                                }
+                                .testTag("third_upper_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = String.format(Locale.US, "%.1f سم", upperThirdCm),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .weight(t.middlePercent.coerceAtLeast(10f))
-                                .height(28.dp)
-                                .background(overlayColors.blueprint),
+                                .weight(t.middlePercent.coerceAtLeast(15f))
+                                .height(48.dp)
+                                .background(overlayColors.blueprint)
+                                .clickable {
+                                    onInspectMeasurementOnCanvas(
+                                        HighlightedMeasurement(
+                                            id = "third_middle",
+                                            titleAr = "الثلث الأوسط (الأنف)",
+                                            valueLabelAr = String.format(Locale.US, "%.1f سم", middleThirdCm),
+                                            subtitleAr = "المسافة العمودية من خط الحاجبين حتى قاعدة الأنف.",
+                                            segments = listOf(
+                                                MeasurementRulerSegment(
+                                                    glabella,
+                                                    noseBase,
+                                                    String.format(Locale.US, "الأنف %.1f سم", middleThirdCm)
+                                                )
+                                            )
+                                        )
+                                    )
+                                }
+                                .testTag("third_middle_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = String.format(Locale.US, "%.1f سم", middleThirdCm),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondary
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .weight(t.lowerPercent.coerceAtLeast(10f))
-                                .height(28.dp)
-                                .background(overlayColors.verdigris),
+                                .weight(t.lowerPercent.coerceAtLeast(15f))
+                                .height(48.dp)
+                                .background(overlayColors.verdigris)
+                                .clickable {
+                                    onInspectMeasurementOnCanvas(
+                                        HighlightedMeasurement(
+                                            id = "third_lower",
+                                            titleAr = "الثلث السفلي (الذقن)",
+                                            valueLabelAr = String.format(Locale.US, "%.1f سم", lowerThirdCm),
+                                            subtitleAr = "المسافة العمودية من قاعدة الأنف حتى طرف الذقن.",
+                                            segments = listOf(
+                                                MeasurementRulerSegment(
+                                                    noseBase,
+                                                    chinTip,
+                                                    String.format(Locale.US, "الذقن %.1f سم", lowerThirdCm)
+                                                )
+                                            )
+                                        )
+                                    )
+                                }
+                                .testTag("third_lower_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = String.format(Locale.US, "%.1f سم", lowerThirdCm),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
@@ -494,33 +913,41 @@ fun MeasurementsPanel(
             }
         }
 
-        // 4. Detailed Proportion Ratios
+        // 4. Detailed Proportion Comparisons in Centimeters (ALL Clickable -> Highlight on Face)
         item {
             Text(
-                text = "نسب التوازن الكلاسيكية",
+                text = "نسب التوازن الكلاسيكية بالسنتيمتر (اضغط للعرض على الوجه)",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
 
-        items(analysis.measurements) { metric ->
-            ProportionMetricCard(metric = metric)
+        items(interactiveBalanceMetrics, key = { it.id }) { metric ->
+            ProportionMetricCard(
+                metric = metric,
+                onClick = { onInspectMeasurementOnCanvas(metric.highlight) }
+            )
         }
 
-        // 5. Coordinates Table in Centimeters
+        // 5. Head-Anchored Landmarks Table in Centimeters (Top-to-Chin & Side-to-Side)
         item {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 6.dp)
             ) {
                 Text(
-                    text = "مواقع الملامح بالسنتيمتر (من حافة الورقة ومن مركز الدائرة)",
+                    text = "مواقع الملامح بالنسبة لحدود الرأس (سم)",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "اضغط على أي معلم لتحديد موقعه على لوحة الرسم. X من اليسار، وY من الأعلى.",
+                    text = String.format(
+                        Locale.US,
+                        "تُقاس كل نقطة من حدود الرأس فقط (الطول %.1f سم من الأعلى للذقن × العرض %.1f سم من الجانبين). اضغط على أي معلم لتحديده بالمسطرة على الوجه.",
+                        totalHeadHeightCm,
+                        totalHeadWidthCm
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -546,7 +973,7 @@ fun MeasurementsPanel(
         items(filteredLandmarks, key = { it.id }) { landmark ->
             LandmarkCoordinateRow(
                 landmark = landmark,
-                sphereCenter = analysis.loomis.sphereCenter,
+                headBounds = headBounds,
                 drawingScale = drawingScale,
                 isSelected = landmark.id == selectedLandmarkId,
                 onClick = { onInspectLandmarkOnCanvas(landmark.id) }
@@ -560,23 +987,40 @@ fun MeasurementsPanel(
 @Composable
 private fun RulerDimensionCard(
     item: RulerDimensionItem,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
         modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("ruler_dim_${item.id}")
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Text(
-                text = item.titleAr,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = item.titleAr,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = "تحديد على الوجه",
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(15.dp)
+                )
+            }
             Text(
                 text = String.format(Locale.US, "%.1f سم", item.valueCm),
                 style = MaterialTheme.typography.titleLarge,
@@ -647,12 +1091,19 @@ private fun LegendDot(label: String, color: androidx.compose.ui.graphics.Color) 
 }
 
 @Composable
-private fun ProportionMetricCard(metric: ProportionMeasurement) {
+private fun ProportionMetricCard(
+    metric: InteractiveBalanceMetric,
+    onClick: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("balance_metric_${metric.id}")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -669,18 +1120,26 @@ private fun ProportionMetricCard(metric: ProportionMeasurement) {
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = metric.measuredValue,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = "عرض على الوجه",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = metric.measuredValueCm,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
 
             LinearProgressIndicator(
@@ -693,16 +1152,11 @@ private fun ProportionMetricCard(metric: ProportionMeasurement) {
                 trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "المرجع الكلاسيكي: ${metric.idealReference}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            }
+            Text(
+                text = metric.idealReferenceCm,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary
+            )
             Text(
                 text = metric.explanationAr,
                 style = MaterialTheme.typography.bodySmall,
@@ -715,13 +1169,13 @@ private fun ProportionMetricCard(metric: ProportionMeasurement) {
 @Composable
 private fun LandmarkCoordinateRow(
     landmark: LandmarkPoint,
-    sphereCenter: NormalizedPoint,
+    headBounds: HeadBounds,
     drawingScale: DrawingScaleMetrics,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val cmCoord = drawingScale.toCmCoordLabel(landmark.point)
-    val relativeCenterAr = drawingScale.toRelativeFromCenterAr(landmark.point, sphereCenter)
+    val verticalFromHead = drawingScale.toHeadVerticalLabelAr(landmark.point, headBounds)
+    val sidesFromHead = drawingScale.toHeadSidesLabelAr(landmark.point, headBounds)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -782,15 +1236,16 @@ private fun LandmarkCoordinateRow(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = cmCoord,
+                        text = verticalFromHead,
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = relativeCenterAr,
+                        text = sidesFromHead,
                         style = MaterialTheme.typography.bodySmall,
+                        fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

@@ -13,6 +13,7 @@ import com.example.data.AnalysisEnginePreferences
 import com.example.data.BitmapUtils
 import com.example.data.PortraitAnalysisRepository
 import com.example.model.DrawingMethod
+import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
@@ -69,7 +70,8 @@ data class AtelierUiState(
     val fallbackNoticeAr: String? = null,
     val showEngineSettingsDialog: Boolean = false,
     val paperScalePreset: PaperScalePreset = PaperScalePreset.A4,
-    val customHeadHeightCm: Float? = null
+    val customHeadHeightCm: Float? = null,
+    val highlightedMeasurement: HighlightedMeasurement? = null
 ) {
     val studioSamples: List<StudioSamplePortrait>
         get() = listOf(
@@ -159,6 +161,7 @@ class AtelierViewModel(
                     activeEngineBadgeAr = null,
                     fallbackNoticeAr = null,
                     selectedLandmarkId = null,
+                    highlightedMeasurement = null,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -197,6 +200,7 @@ class AtelierViewModel(
                     activeEngineBadgeAr = null,
                     fallbackNoticeAr = null,
                     selectedLandmarkId = null,
+                    highlightedMeasurement = null,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -302,6 +306,7 @@ class AtelierViewModel(
                 isInteractiveLoomisGuide = entering,
                 selectedMethod = if (entering) DrawingMethod.LOOMIS else state.selectedMethod,
                 isPracticeSketchMode = if (entering) false else state.isPracticeSketchMode,
+                highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
                 loomisGuideState = initializedGuide
             )
         }
@@ -352,7 +357,28 @@ class AtelierViewModel(
     }
 
     fun selectLandmark(landmarkId: String?) {
-        _uiState.update { it.copy(selectedLandmarkId = landmarkId) }
+        _uiState.update {
+            it.copy(
+                selectedLandmarkId = landmarkId,
+                highlightedMeasurement = if (landmarkId != null) null else it.highlightedMeasurement
+            )
+        }
+    }
+
+    fun inspectMeasurementOnCanvas(measurement: HighlightedMeasurement) {
+        _uiState.update {
+            it.copy(
+                highlightedMeasurement = measurement,
+                selectedLandmarkId = null,
+                isInteractiveLoomisGuide = false,
+                isPracticeSketchMode = false,
+                activeTab = StudioTab.CANVAS
+            )
+        }
+    }
+
+    fun clearHighlightedMeasurement() {
+        _uiState.update { it.copy(highlightedMeasurement = null) }
     }
 
     fun nextStep() {
@@ -381,6 +407,7 @@ class AtelierViewModel(
             state.copy(
                 isPracticeSketchMode = entering,
                 isInteractiveLoomisGuide = if (entering) false else state.isInteractiveLoomisGuide,
+                highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
                 photoOpacity = if (entering && state.photoOpacity > 0.5f) 0.28f else state.photoOpacity
             )
         }

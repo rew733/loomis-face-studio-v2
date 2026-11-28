@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.model.DrawingMethod
 import com.example.model.DrawingScaleMetrics
+import com.example.model.HeadBounds
+import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PlaneShade
 import com.example.model.PortraitAnalysisResult
@@ -60,6 +62,7 @@ fun PortraitDraftingCanvas(
     onLandmarkSelected: (String?) -> Unit,
     onStrokeFinished: (List<NormalizedPoint>) -> Unit,
     drawingScale: DrawingScaleMetrics? = null,
+    highlightedMeasurement: HighlightedMeasurement? = null,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -172,64 +175,84 @@ fun PortraitDraftingCanvas(
                 }
 
                 // 2. Geometric Construction Overlay
-                if (analysis != null && showConstruction) {
+                if (analysis != null) {
                     fun toCanvas(p: NormalizedPoint): Offset = Offset(
                         x = fitRect.left + p.x * fitRect.width,
                         y = fitRect.top + p.y * fitRect.height
                     )
 
-                    val stage = progressiveStage
-                    when (selectedMethod) {
-                        DrawingMethod.LOOMIS -> drawLoomisOverlay(
-                            analysis = analysis,
-                            fitRect = fitRect,
-                            toCanvas = ::toCanvas,
-                            colors = overlayColors,
-                            stage = stage,
-                            labelPaint = labelPaint,
-                            badgeBgPaint = badgeBgPaint
-                        )
-                        DrawingMethod.REILLY -> drawReillyOverlay(
-                            analysis = analysis,
-                            fitRect = fitRect,
-                            toCanvas = ::toCanvas,
-                            colors = overlayColors,
-                            stage = stage
-                        )
-                        DrawingMethod.ASARO -> drawAsaroOverlay(
-                            analysis = analysis,
-                            toCanvas = ::toCanvas,
-                            colors = overlayColors,
-                            stage = stage
-                        )
-                        DrawingMethod.GRID -> drawGridProportionsOverlay(
-                            analysis = analysis,
-                            fitRect = fitRect,
-                            toCanvas = ::toCanvas,
-                            colors = overlayColors,
-                            stage = stage,
-                            labelPaint = labelPaint,
-                            badgeBgPaint = badgeBgPaint
-                        )
-                        DrawingMethod.SIMPLIFIED -> drawSimplifiedShapesOverlay(
-                            analysis = analysis,
-                            fitRect = fitRect,
-                            toCanvas = ::toCanvas,
-                            colors = overlayColors,
-                            stage = stage
-                        )
+                    val effectiveScale = drawingScale ?: analysis.computeDrawingScale()
+                    val headBounds = analysis.computeHeadBounds()
+
+                    if (showConstruction) {
+                        val stage = progressiveStage
+                        when (selectedMethod) {
+                            DrawingMethod.LOOMIS -> drawLoomisOverlay(
+                                analysis = analysis,
+                                fitRect = fitRect,
+                                toCanvas = ::toCanvas,
+                                colors = overlayColors,
+                                stage = stage,
+                                labelPaint = labelPaint,
+                                badgeBgPaint = badgeBgPaint
+                            )
+                            DrawingMethod.REILLY -> drawReillyOverlay(
+                                analysis = analysis,
+                                fitRect = fitRect,
+                                toCanvas = ::toCanvas,
+                                colors = overlayColors,
+                                stage = stage
+                            )
+                            DrawingMethod.ASARO -> drawAsaroOverlay(
+                                analysis = analysis,
+                                toCanvas = ::toCanvas,
+                                colors = overlayColors,
+                                stage = stage
+                            )
+                            DrawingMethod.GRID -> drawGridProportionsOverlay(
+                                analysis = analysis,
+                                headBounds = headBounds,
+                                drawingScale = effectiveScale,
+                                fitRect = fitRect,
+                                toCanvas = ::toCanvas,
+                                colors = overlayColors,
+                                stage = stage,
+                                labelPaint = labelPaint,
+                                badgeBgPaint = badgeBgPaint
+                            )
+                            DrawingMethod.SIMPLIFIED -> drawSimplifiedShapesOverlay(
+                                analysis = analysis,
+                                fitRect = fitRect,
+                                toCanvas = ::toCanvas,
+                                colors = overlayColors,
+                                stage = stage
+                            )
+                        }
+
+                        // 3. Landmark Pins & Head-Anchored Centimeter Callouts
+                        if (showLandmarks) {
+                            drawLandmarkNodes(
+                                analysis = analysis,
+                                headBounds = headBounds,
+                                drawingScale = effectiveScale,
+                                toCanvas = ::toCanvas,
+                                selectedLandmarkId = selectedLandmarkId,
+                                showAllCoords = showCoordinateBadges || selectedMethod == DrawingMethod.GRID,
+                                stage = stage,
+                                colors = overlayColors,
+                                labelPaint = labelPaint,
+                                badgeBgPaint = badgeBgPaint
+                            )
+                        }
                     }
 
-                    // 3. Landmark Pins & Coordinate Callouts
-                    if (showLandmarks) {
-                        val effectiveScale = drawingScale ?: analysis.computeDrawingScale()
-                        drawLandmarkNodes(
-                            analysis = analysis,
-                            drawingScale = effectiveScale,
+                    // 3b. Active Tapped Measurement Highlight Ruler Overlay (always visible when selected)
+                    if (highlightedMeasurement != null) {
+                        drawHighlightedMeasurementOverlay(
+                            measurement = highlightedMeasurement,
+                            headBounds = headBounds,
+                            fitRect = fitRect,
                             toCanvas = ::toCanvas,
-                            selectedLandmarkId = selectedLandmarkId,
-                            showAllCoords = showCoordinateBadges || selectedMethod == DrawingMethod.GRID,
-                            stage = stage,
                             colors = overlayColors,
                             labelPaint = labelPaint,
                             badgeBgPaint = badgeBgPaint
@@ -552,6 +575,8 @@ private fun DrawScope.drawAsaroOverlay(
 
 private fun DrawScope.drawGridProportionsOverlay(
     analysis: PortraitAnalysisResult,
+    headBounds: HeadBounds,
+    drawingScale: DrawingScaleMetrics,
     fitRect: Rect,
     toCanvas: (NormalizedPoint) -> Offset,
     colors: AtelierOverlayColors,
@@ -561,21 +586,27 @@ private fun DrawScope.drawGridProportionsOverlay(
 ) {
     val dashed = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
     val pts = analysis.landmarkMap
-    val leftCheek = pts["leftCheekbone"] ?: NormalizedPoint(0.28f, 0.5f)
-    val rightCheek = pts["rightCheekbone"] ?: NormalizedPoint(0.72f, 0.5f)
-    val topHead = pts["topOfHead"] ?: NormalizedPoint(0.5f, 0.15f)
-    val chin = pts["chinTip"] ?: NormalizedPoint(0.5f, 0.82f)
 
-    // Bounding head box
-    val boxLeft = toCanvas(leftCheek).x - 16f
-    val boxRight = toCanvas(rightCheek).x + 16f
-    val boxTop = toCanvas(topHead).y
-    val boxBottom = toCanvas(chin).y
+    // Exact Head Bounding Box (Top-to-Chin & Side-to-Side)
+    val boxLeft = toCanvas(headBounds.topLeft).x
+    val boxRight = toCanvas(headBounds.topRight).x
+    val boxTop = toCanvas(headBounds.topLeft).y
+    val boxBottom = toCanvas(headBounds.bottomLeft).y
     drawRect(
-        color = colors.blueprint.copy(alpha = 0.65f),
+        color = colors.blueprint.copy(alpha = 0.85f),
         topLeft = Offset(boxLeft, boxTop),
         size = Size((boxRight - boxLeft).coerceAtLeast(20f), (boxBottom - boxTop).coerceAtLeast(20f)),
-        style = Stroke(width = 2.5f)
+        style = Stroke(width = 3f)
+    )
+
+    // Top width & side height badges in cm
+    drawCanvasPillLabel(
+        text = String.format(Locale.US, "عرض %.1f سم", drawingScale.headWidthCm(headBounds)),
+        position = Offset((boxLeft + boxRight) * 0.5f - 54f, boxTop - 18f),
+        bgColor = colors.graphite.copy(alpha = 0.88f),
+        textColor = colors.blueprint,
+        labelPaint = labelPaint,
+        bgPaint = badgeBgPaint
     )
 
     // 5-Eye proportional vertical columns
@@ -591,7 +622,12 @@ private fun DrawScope.drawGridProportionsOverlay(
         )
     }
 
-    // Horizontal Thirds rulers + exact % badges
+    // Horizontal Thirds rulers + exact cm badges
+    val hairline = pts["hairlineCenter"] ?: NormalizedPoint(headBounds.centerX, headBounds.topY + 0.1f)
+    val glabella = pts["glabella"] ?: NormalizedPoint(headBounds.centerX, headBounds.centerY)
+    val noseBase = pts["noseBaseCenter"] ?: NormalizedPoint(headBounds.centerX, headBounds.centerY + 0.15f)
+    val chinTip = pts["chinTip"] ?: NormalizedPoint(headBounds.centerX, headBounds.bottomY)
+
     val hairlineY = toCanvas(analysis.loomis.hairlineLine.start).y
     val browY = toCanvas(analysis.loomis.browLine.start).y
     val noseY = toCanvas(analysis.loomis.noseBaseLine.start).y
@@ -607,17 +643,16 @@ private fun DrawScope.drawGridProportionsOverlay(
         )
     }
 
-    // Ruler spine with live % labels
+    // Ruler spine with live cm labels
     drawLine(colors.gold, Offset(rulerX, hairlineY), Offset(rulerX, chinY), strokeWidth = 4f)
-    val thirds = analysis.thirdsData
     val labels = listOf(
-        ((hairlineY + browY) * 0.5f) to String.format(Locale.US, "%.0f%%", thirds.upperPercent),
-        ((browY + noseY) * 0.5f) to String.format(Locale.US, "%.0f%%", thirds.middlePercent),
-        ((noseY + chinY) * 0.5f) to String.format(Locale.US, "%.0f%%", thirds.lowerPercent)
+        ((hairlineY + browY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(hairline, glabella)),
+        ((browY + noseY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(glabella, noseBase)),
+        ((noseY + chinY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(noseBase, chinTip))
     )
-    for ((midY, pctText) in labels) {
+    for ((midY, cmText) in labels) {
         drawCanvasPillLabel(
-            text = pctText,
+            text = cmText,
             position = Offset(rulerX + 4f, midY),
             bgColor = colors.graphite.copy(alpha = 0.88f),
             textColor = colors.gold,
@@ -769,6 +804,7 @@ private fun DrawScope.drawNoseAndMouthConstruction(
 
 private fun DrawScope.drawLandmarkNodes(
     analysis: PortraitAnalysisResult,
+    headBounds: HeadBounds,
     drawingScale: DrawingScaleMetrics,
     toCanvas: (NormalizedPoint) -> Offset,
     selectedLandmarkId: String?,
@@ -779,6 +815,57 @@ private fun DrawScope.drawLandmarkNodes(
     badgeBgPaint: Paint
 ) {
     val keyIdsForGrid = setOf("glabella", "leftEyeCenter", "rightEyeCenter", "noseTip", "upperLipCenter", "chinTip")
+    val dashed = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+
+    // If a landmark is selected, draw the head bounding box + direct rulers from top-of-head and sides
+    val selectedLm = analysis.landmarks.firstOrNull { it.id == selectedLandmarkId }
+    if (selectedLm != null && stage == null) {
+        val boxTL = toCanvas(headBounds.topLeft)
+        val boxBR = toCanvas(headBounds.bottomRight)
+        drawRect(
+            color = colors.blueprint.copy(alpha = 0.55f),
+            topLeft = boxTL,
+            size = Size((boxBR.x - boxTL.x).coerceAtLeast(16f), (boxBR.y - boxTL.y).coerceAtLeast(16f)),
+            style = Stroke(width = 2.2f, pathEffect = dashed)
+        )
+        val pos = toCanvas(selectedLm.point)
+        // Vertical ruler from top of head down to landmark
+        val topAnchor = Offset(pos.x, boxTL.y)
+        drawLine(colors.graphite.copy(alpha = 0.8f), topAnchor, pos, strokeWidth = 5.5f)
+        drawLine(colors.gold, topAnchor, pos, strokeWidth = 3f)
+        drawLine(colors.gold, Offset(pos.x - 10f, boxTL.y), Offset(pos.x + 10f, boxTL.y), strokeWidth = 3f)
+        val fromTopCm = drawingScale.fromHeadTopCm(selectedLm.point, headBounds)
+        if (fromTopCm >= 0.2f) {
+            drawCanvasPillLabel(
+                text = String.format(Locale.US, "↓ %.1f سم", fromTopCm),
+                position = Offset(pos.x + 10f, (boxTL.y + pos.y) * 0.5f),
+                bgColor = colors.graphite.copy(alpha = 0.90f),
+                textColor = colors.gold,
+                labelPaint = labelPaint,
+                bgPaint = badgeBgPaint
+            )
+        }
+        // Horizontal ruler from left side of head to landmark
+        val leftAnchor = Offset(boxTL.x, pos.y)
+        drawLine(colors.graphite.copy(alpha = 0.8f), leftAnchor, pos, strokeWidth = 5.5f)
+        drawLine(colors.blueprint, leftAnchor, pos, strokeWidth = 3f)
+        drawLine(colors.blueprint, Offset(boxTL.x, pos.y - 10f), Offset(boxTL.x, pos.y + 10f), strokeWidth = 3f)
+        val fromLeftCm = drawingScale.fromHeadLeftCm(selectedLm.point, headBounds)
+        if (fromLeftCm >= 0.2f) {
+            drawCanvasPillLabel(
+                text = String.format(Locale.US, "← %.1f سم", fromLeftCm),
+                position = Offset((boxTL.x + pos.x) * 0.5f - 36f, pos.y - 26f),
+                bgColor = colors.graphite.copy(alpha = 0.90f),
+                textColor = colors.blueprint,
+                labelPaint = labelPaint,
+                bgPaint = badgeBgPaint
+            )
+        }
+        // Dashed horizontal guide to right side edge
+        val rightAnchor = Offset(boxBR.x, pos.y)
+        drawLine(colors.blueprint.copy(alpha = 0.7f), pos, rightAnchor, strokeWidth = 2.2f, pathEffect = dashed)
+    }
+
     analysis.landmarks.forEach { lm ->
         val pos = toCanvas(lm.point)
         val isSelected = lm.id == selectedLandmarkId
@@ -786,7 +873,7 @@ private fun DrawScope.drawLandmarkNodes(
 
         if (isSelected) {
             drawCircle(
-                color = colors.gold.copy(alpha = 0.28f),
+                color = colors.gold.copy(alpha = 0.30f),
                 radius = 24f,
                 center = pos
             )
@@ -800,14 +887,6 @@ private fun DrawScope.drawLandmarkNodes(
                 radius = pinRadius,
                 center = pos,
                 style = Stroke(width = 3f)
-            )
-            drawCanvasPillLabel(
-                text = drawingScale.toCompactCmLabel(lm.point),
-                position = Offset(pos.x + 14f, pos.y - 16f),
-                bgColor = colors.graphite.copy(alpha = 0.92f),
-                textColor = colors.gold,
-                labelPaint = labelPaint,
-                bgPaint = badgeBgPaint
             )
         } else if (stage == null || stage >= 5 || lm.id in setOf("topOfHead", "hairlineCenter", "glabella", "noseBaseCenter", "chinTip")) {
             drawCircle(
@@ -823,14 +902,108 @@ private fun DrawScope.drawLandmarkNodes(
             )
             if (showAllCoords && lm.id in keyIdsForGrid) {
                 drawCanvasPillLabel(
-                    text = drawingScale.toCompactCmLabel(lm.point),
+                    text = drawingScale.toCompactHeadCmLabel(lm.point, headBounds),
                     position = Offset(pos.x + 10f, pos.y - 10f),
-                    bgColor = colors.graphite.copy(alpha = 0.78f),
+                    bgColor = colors.graphite.copy(alpha = 0.80f),
                     textColor = Color.White,
                     labelPaint = labelPaint,
                     bgPaint = badgeBgPaint
                 )
             }
+        }
+    }
+}
+
+private fun DrawScope.drawHighlightedMeasurementOverlay(
+    measurement: HighlightedMeasurement,
+    headBounds: HeadBounds,
+    fitRect: Rect,
+    toCanvas: (NormalizedPoint) -> Offset,
+    colors: AtelierOverlayColors,
+    labelPaint: Paint,
+    badgeBgPaint: Paint
+) {
+    // 1. Optional glowing head bounding box (top-to-chin & side-to-side)
+    if (measurement.showHeadBoundsBox) {
+        val tl = toCanvas(headBounds.topLeft)
+        val br = toCanvas(headBounds.bottomRight)
+        val boxW = (br.x - tl.x).coerceAtLeast(20f)
+        val boxH = (br.y - tl.y).coerceAtLeast(20f)
+        drawRect(
+            color = colors.gold.copy(alpha = 0.09f),
+            topLeft = tl,
+            size = Size(boxW, boxH)
+        )
+        drawRect(
+            color = colors.graphite.copy(alpha = 0.85f),
+            topLeft = tl,
+            size = Size(boxW, boxH),
+            style = Stroke(width = 7f)
+        )
+        drawRect(
+            color = colors.gold,
+            topLeft = tl,
+            size = Size(boxW, boxH),
+            style = Stroke(width = 3.6f)
+        )
+    }
+
+    // 2. Optional highlighted Loomis circle
+    if (measurement.circleCenter != null && measurement.circleRadiusX != null && measurement.circleRadiusY != null) {
+        val sc = toCanvas(measurement.circleCenter)
+        val rx = measurement.circleRadiusX * fitRect.width
+        val ry = measurement.circleRadiusY * fitRect.height
+        val topLeft = Offset(sc.x - rx, sc.y - ry)
+        val ovalSize = Size(rx * 2f, ry * 2f)
+        drawOval(color = colors.gold.copy(alpha = 0.12f), topLeft = topLeft, size = ovalSize)
+        drawOval(color = colors.graphite.copy(alpha = 0.85f), topLeft = topLeft, size = ovalSize, style = Stroke(width = 8f))
+        drawOval(color = colors.gold, topLeft = topLeft, size = ovalSize, style = Stroke(width = 4.5f))
+    }
+
+    // 3. Dimension ruler segments with perpendicular caliper end-ticks and bold cm badges
+    measurement.segments.forEachIndexed { idx, seg ->
+        val p1 = toCanvas(seg.start)
+        val p2 = toCanvas(seg.end)
+        val mainColor = if (seg.isSecondary) colors.blueprint else colors.gold
+        val dx = p2.x - p1.x
+        val dy = p2.y - p1.y
+        val len = hypot(dx, dy).coerceAtLeast(1f)
+        val nx = -dy / len
+        val ny = dx / len
+        val tickHalf = 14f
+
+        // High-contrast dark backing + bright colored ruler line
+        drawLine(colors.graphite.copy(alpha = 0.9f), p1, p2, strokeWidth = 8.5f, cap = StrokeCap.Round)
+        drawLine(mainColor, p1, p2, strokeWidth = 4.6f, cap = StrokeCap.Round)
+
+        // Perpendicular caliper end ticks at start & end
+        for (pt in listOf(p1, p2)) {
+            val t1 = Offset(pt.x - nx * tickHalf, pt.y - ny * tickHalf)
+            val t2 = Offset(pt.x + nx * tickHalf, pt.y + ny * tickHalf)
+            drawLine(colors.graphite.copy(alpha = 0.9f), t1, t2, strokeWidth = 7f, cap = StrokeCap.Round)
+            drawLine(mainColor, t1, t2, strokeWidth = 3.8f, cap = StrokeCap.Round)
+            drawCircle(color = colors.graphite, radius = 8f, center = pt)
+            drawCircle(color = mainColor, radius = 5f, center = pt)
+        }
+
+        // Pill badge centered along the segment (slightly staggered if multiple segments)
+        if (seg.labelAr.isNotBlank()) {
+            val mid = Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+            val offsetSign = if (idx % 2 == 0) -1f else 1f
+            val isMostlyVertical = abs(dy) > abs(dx)
+            val pillPos = if (isMostlyVertical) {
+                Offset(mid.x + 14f * offsetSign, mid.y)
+            } else {
+                Offset(mid.x - 44f, mid.y + 26f * offsetSign)
+            }
+            drawCanvasPillLabel(
+                text = seg.labelAr,
+                position = pillPos,
+                bgColor = colors.graphite.copy(alpha = 0.95f),
+                textColor = mainColor,
+                labelPaint = labelPaint,
+                bgPaint = badgeBgPaint
+            )
         }
     }
 }

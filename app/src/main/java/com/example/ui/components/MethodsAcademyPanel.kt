@@ -32,13 +32,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.DrawingMethod
+import com.example.model.DrawingScaleMetrics
+import com.example.model.NormalizedPoint
+import com.example.model.PortraitAnalysisResult
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAtelierOverlayColors
+import java.util.Locale
 
 @Composable
 fun MethodsAcademyPanel(
     activeMethod: DrawingMethod,
     onApplyMethod: (DrawingMethod) -> Unit,
     onOpenTutorialMode: () -> Unit,
+    analysis: PortraitAnalysisResult? = null,
+    drawingScale: DrawingScaleMetrics? = null,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -74,9 +81,15 @@ fun MethodsAcademyPanel(
         }
 
         items(DrawingMethod.entries) { method ->
+            val liveCmCue = if (analysis != null && drawingScale != null) {
+                buildMethodLiveCmSummary(method, analysis, drawingScale)
+            } else {
+                null
+            }
             MethodGuideCard(
                 method = method,
                 isActive = method == activeMethod,
+                liveCmCue = liveCmCue,
                 onApply = { onApplyMethod(method) }
             )
         }
@@ -85,10 +98,75 @@ fun MethodsAcademyPanel(
     }
 }
 
+private fun buildMethodLiveCmSummary(
+    method: DrawingMethod,
+    analysis: PortraitAnalysisResult,
+    scale: DrawingScaleMetrics
+): String {
+    val bounds = analysis.computeHeadBounds()
+    val headH = scale.headHeightCm(bounds)
+    val headW = scale.headWidthCm(bounds)
+    val pts = analysis.landmarkMap
+    val sphereD = (analysis.loomis.sphereRadiusX * scale.widthCm) + (analysis.loomis.sphereRadiusY * scale.heightCm)
+    val hairline = pts["hairlineCenter"] ?: NormalizedPoint(bounds.centerX, bounds.topY + 0.1f)
+    val glabella = pts["glabella"] ?: NormalizedPoint(bounds.centerX, bounds.centerY)
+    val noseBase = pts["noseBaseCenter"] ?: NormalizedPoint(bounds.centerX, bounds.centerY + 0.16f)
+    val chinTip = pts["chinTip"] ?: NormalizedPoint(bounds.centerX, bounds.bottomY)
+    val u3 = scale.distanceCm(hairline, glabella)
+    val m3 = scale.distanceCm(glabella, noseBase)
+    val l3 = scale.distanceCm(noseBase, chinTip)
+    val leftEyeOuter = pts["leftEyeOuter"]
+    val leftEyeInner = pts["leftEyeInner"]
+    val rightEyeInner = pts["rightEyeInner"]
+    val rightEyeOuter = pts["rightEyeOuter"]
+    val avgEye = if (leftEyeOuter != null && leftEyeInner != null && rightEyeInner != null && rightEyeOuter != null) {
+        (scale.distanceCm(leftEyeOuter, leftEyeInner) + scale.distanceCm(rightEyeInner, rightEyeOuter)) * 0.5f
+    } else headW * 0.18f
+    val eyeGap = if (leftEyeInner != null && rightEyeInner != null) scale.distanceCm(leftEyeInner, rightEyeInner) else avgEye
+    val noseW = if (pts["noseLeftWing"] != null && pts["noseRightWing"] != null) {
+        scale.distanceCm(pts["noseLeftWing"]!!, pts["noseRightWing"]!!)
+    } else eyeGap
+    val mouthW = if (pts["mouthLeftCorner"] != null && pts["mouthRightCorner"] != null) {
+        scale.distanceCm(pts["mouthLeftCorner"]!!, pts["mouthRightCorner"]!!)
+    } else avgEye * 1.6f
+    val jawW = if (pts["leftJawCorner"] != null && pts["rightJawCorner"] != null) {
+        scale.distanceCm(pts["leftJawCorner"]!!, pts["rightJawCorner"]!!)
+    } else headW * 0.72f
+
+    return when (method) {
+        DrawingMethod.LOOMIS -> String.format(
+            Locale.US,
+            "مقاسات صورتك (سم): قطر الكرة %.1f سم • الطول %.1f سم • الأثلاث %.1f / %.1f / %.1f سم",
+            sphereD, headH, u3, m3, l3
+        )
+        DrawingMethod.REILLY -> String.format(
+            Locale.US,
+            "مقاسات صورتك (سم): عرض الرأس %.1f سم • عرض الفك %.1f سم • عرض الفم %.1f سم",
+            headW, jawW, mouthW
+        )
+        DrawingMethod.ASARO -> String.format(
+            Locale.US,
+            "مقاسات صورتك (سم): سطح الجبهة %.1f سم • سطح الأنف %.1f سم • كتلة الذقن %.1f سم",
+            u3, m3, l3
+        )
+        DrawingMethod.GRID -> String.format(
+            Locale.US,
+            "مقاسات صورتك (سم): حدود الرأس %.1f × %.1f سم • العين %.1f سم • التباعد %.1f سم",
+            headW, headH, avgEye, eyeGap
+        )
+        DrawingMethod.SIMPLIFIED -> String.format(
+            Locale.US,
+            "مقاسات صورتك (سم): إطار البيضة %.1f × %.1f سم • الأنف %.1f سم • الفم %.1f سم",
+            headW, headH, noseW, mouthW
+        )
+    }
+}
+
 @Composable
 private fun MethodGuideCard(
     method: DrawingMethod,
     isActive: Boolean,
+    liveCmCue: String?,
     onApply: () -> Unit
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -234,6 +312,23 @@ private fun MethodGuideCard(
                         text = "• $bullet",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (liveCmCue != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = liveCmCue,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
             }

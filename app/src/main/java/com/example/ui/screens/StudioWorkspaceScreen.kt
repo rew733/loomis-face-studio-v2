@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Architecture
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -84,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.DrawingMethod
 import com.example.model.DrawingScaleMetrics
+import com.example.model.HeadBounds
+import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
@@ -126,7 +129,9 @@ fun StudioWorkspaceScreen(
     onOpenTutorialMode: () -> Unit,
     onOpenEngineSettings: () -> Unit,
     onSelectPaperScalePreset: (PaperScalePreset) -> Unit,
-    onCustomHeadHeightChange: (Float) -> Unit
+    onCustomHeadHeightChange: (Float) -> Unit,
+    onInspectMeasurementOnCanvas: (HighlightedMeasurement) -> Unit,
+    onClearHighlightedMeasurement: () -> Unit
 ) {
     BackHandler(onBack = onBackHome)
 
@@ -310,16 +315,21 @@ fun StudioWorkspaceScreen(
                 is AnalysisUiState.Success -> {
                     val bitmap = uiState.activeBitmap
                     if (bitmap != null) {
+                        val activeDrawingScale = remember(state.result, uiState.paperScalePreset, uiState.customHeadHeightCm) {
+                            state.result.computeDrawingScale(uiState.paperScalePreset, uiState.customHeadHeightCm)
+                        }
                         when (uiState.activeTab) {
                             StudioTab.CANVAS -> CanvasStudioContent(
                                 uiState = uiState,
                                 analysis = state.result,
+                                drawingScale = activeDrawingScale,
                                 onSelectMethod = onSelectMethod,
                                 onOpacityChange = onOpacityChange,
                                 onToggleConstruction = onToggleConstruction,
                                 onToggleLandmarks = onToggleLandmarks,
                                 onToggleCoordinateBadges = onToggleCoordinateBadges,
                                 onSelectLandmark = onSelectLandmark,
+                                onClearHighlightedMeasurement = onClearHighlightedMeasurement,
                                 onTogglePracticeMode = onTogglePracticeMode,
                                 onTogglePencilColor = onTogglePencilColor,
                                 onStrokeFinished = onStrokeFinished,
@@ -332,6 +342,7 @@ fun StudioWorkspaceScreen(
                             StudioTab.STEPS -> StepByStepCoachContent(
                                 uiState = uiState,
                                 analysis = state.result,
+                                drawingScale = activeDrawingScale,
                                 onSelectMethod = onSelectMethod,
                                 onOpacityChange = onOpacityChange,
                                 onNextStep = onNextStep,
@@ -354,6 +365,7 @@ fun StudioWorkspaceScreen(
                                     onSelectLandmark(landmarkId)
                                     onSelectTab(StudioTab.CANVAS)
                                 },
+                                onInspectMeasurementOnCanvas = onInspectMeasurementOnCanvas,
                                 modifier = Modifier.fillMaxSize()
                             )
                             StudioTab.ACADEMY -> MethodsAcademyPanel(
@@ -363,6 +375,8 @@ fun StudioWorkspaceScreen(
                                     onSelectTab(StudioTab.CANVAS)
                                 },
                                 onOpenTutorialMode = onOpenTutorialMode,
+                                analysis = state.result,
+                                drawingScale = activeDrawingScale,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -377,12 +391,14 @@ fun StudioWorkspaceScreen(
 private fun CanvasStudioContent(
     uiState: AtelierUiState,
     analysis: PortraitAnalysisResult,
+    drawingScale: DrawingScaleMetrics,
     onSelectMethod: (DrawingMethod) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onToggleConstruction: () -> Unit,
     onToggleLandmarks: () -> Unit,
     onToggleCoordinateBadges: () -> Unit,
     onSelectLandmark: (String?) -> Unit,
+    onClearHighlightedMeasurement: () -> Unit,
     onTogglePracticeMode: () -> Unit,
     onTogglePencilColor: () -> Unit,
     onStrokeFinished: (List<NormalizedPoint>) -> Unit,
@@ -396,9 +412,8 @@ private fun CanvasStudioContent(
     val selectedLandmark = remember(analysis.landmarks, uiState.selectedLandmarkId) {
         analysis.landmarks.firstOrNull { it.id == uiState.selectedLandmarkId }
     }
-    val drawingScale = remember(analysis, uiState.paperScalePreset, uiState.customHeadHeightCm) {
-        analysis.computeDrawingScale(uiState.paperScalePreset, uiState.customHeadHeightCm)
-    }
+    val headBounds = remember(analysis) { analysis.computeHeadBounds() }
+    val highlighted = uiState.highlightedMeasurement
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 720.dp
@@ -412,6 +427,7 @@ private fun CanvasStudioContent(
                         photoOpacity = uiState.photoOpacity,
                         onGuideStateChange = onUpdateLoomisGuide,
                         onResetGuide = onResetLoomisGuide,
+                        drawingScale = drawingScale,
                         modifier = Modifier
                             .weight(1.25f)
                             .fillMaxHeight()
@@ -434,6 +450,7 @@ private fun CanvasStudioContent(
                         onLandmarkSelected = onSelectLandmark,
                         onStrokeFinished = onStrokeFinished,
                         drawingScale = drawingScale,
+                        highlightedMeasurement = highlighted,
                         modifier = Modifier
                             .weight(1.25f)
                             .fillMaxHeight()
@@ -448,11 +465,18 @@ private fun CanvasStudioContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MethodSelectorRow(uiState.selectedMethod, onSelectMethod)
-                    SelectedLandmarkInspectorCard(
-                        landmark = selectedLandmark,
-                        drawingScale = drawingScale,
-                        sphereCenter = analysis.loomis.sphereCenter
-                    )
+                    if (highlighted != null) {
+                        HighlightedMeasurementBanner(
+                            measurement = highlighted,
+                            onClear = onClearHighlightedMeasurement
+                        )
+                    } else {
+                        SelectedLandmarkInspectorCard(
+                            landmark = selectedLandmark,
+                            drawingScale = drawingScale,
+                            headBounds = headBounds
+                        )
+                    }
                     DraftingControlDeck(
                         uiState = uiState,
                         onOpacityChange = onOpacityChange,
@@ -489,6 +513,7 @@ private fun CanvasStudioContent(
                             photoOpacity = uiState.photoOpacity,
                             onGuideStateChange = onUpdateLoomisGuide,
                             onResetGuide = onResetLoomisGuide,
+                            drawingScale = drawingScale,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -508,10 +533,20 @@ private fun CanvasStudioContent(
                             onLandmarkSelected = onSelectLandmark,
                             onStrokeFinished = onStrokeFinished,
                             drawingScale = drawingScale,
+                            highlightedMeasurement = highlighted,
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        if (selectedLandmark != null && uiState.showLandmarks) {
+                        if (highlighted != null) {
+                            HighlightedMeasurementBanner(
+                                measurement = highlighted,
+                                onClear = onClearHighlightedMeasurement,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(10.dp)
+                                    .fillMaxWidth()
+                            )
+                        } else if (selectedLandmark != null && uiState.showLandmarks) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -540,22 +575,22 @@ private fun CanvasStudioContent(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = drawingScale.toRelativeFromCenterAr(
-                                                selectedLandmark.point,
-                                                analysis.loomis.sphereCenter
-                                            ),
+                                            text = drawingScale.toHeadVerticalLabelAr(selectedLandmark.point, headBounds),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = drawingScale.toHeadSidesLabelAr(selectedLandmark.point, headBounds),
                                             style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = JetBrainsMonoFontFamily,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text(
-                                        text = drawingScale.toCmCoordLabel(selectedLandmark.point),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
                                 }
                             }
                         }
@@ -584,6 +619,7 @@ private fun CanvasStudioContent(
 private fun StepByStepCoachContent(
     uiState: AtelierUiState,
     analysis: PortraitAnalysisResult,
+    drawingScale: DrawingScaleMetrics,
     onSelectMethod: (DrawingMethod) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onNextStep: () -> Unit,
@@ -599,6 +635,9 @@ private fun StepByStepCoachContent(
     val steps = analysis.steps
     val safeIndex = uiState.currentStepIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
     val currentStep = steps[safeIndex]
+    val liveCmStepCue = remember(analysis, currentStep.visualStage, drawingScale) {
+        analysis.liveStepCueCm(currentStep.visualStage, drawingScale)
+    }
 
     Column(
         modifier = Modifier
@@ -641,9 +680,6 @@ private fun StepByStepCoachContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(22.dp))
         ) {
-            val stepDrawingScale = remember(analysis, uiState.paperScalePreset, uiState.customHeadHeightCm) {
-                analysis.computeDrawingScale(uiState.paperScalePreset, uiState.customHeadHeightCm)
-            }
             PortraitDraftingCanvas(
                 bitmap = bitmap,
                 analysis = analysis,
@@ -659,7 +695,7 @@ private fun StepByStepCoachContent(
                 sketchStrokes = uiState.sketchStrokes,
                 onLandmarkSelected = {},
                 onStrokeFinished = onStrokeFinished,
-                drawingScale = stepDrawingScale,
+                drawingScale = drawingScale,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -754,10 +790,10 @@ private fun StepByStepCoachContent(
                         color = MaterialTheme.colorScheme.background
                     ) {
                         Text(
-                            text = currentStep.coordinateCue,
+                            text = liveCmStepCue,
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -899,10 +935,88 @@ private fun MethodSelectorRow(
 }
 
 @Composable
+private fun HighlightedMeasurementBanner(
+    measurement: HighlightedMeasurement,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        tonalElevation = 6.dp,
+        modifier = modifier.testTag("highlighted_measurement_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Straighten,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = measurement.titleAr,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = measurement.valueLabelAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = measurement.subtitleAr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.testTag("clear_highlighted_measurement_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "إغلاق تحديد القياس",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelectedLandmarkInspectorCard(
     landmark: com.example.model.LandmarkPoint?,
     drawingScale: DrawingScaleMetrics,
-    sphereCenter: NormalizedPoint
+    headBounds: HeadBounds
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -915,27 +1029,22 @@ private fun SelectedLandmarkInspectorCard(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (landmark != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = landmark.nameAr,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = drawingScale.toCmCoordLabel(landmark.point),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
                 Text(
-                    text = drawingScale.toRelativeFromCenterAr(landmark.point, sphereCenter),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = landmark.nameAr,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = drawingScale.toHeadVerticalLabelAr(landmark.point, headBounds),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = drawingScale.toHeadSidesLabelAr(landmark.point, headBounds),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = MaterialTheme.colorScheme.secondary
                 )
                 Text(
                     text = landmark.noteAr,
@@ -1093,7 +1202,7 @@ private fun DraftingControlDeck(
                         FilterChip(
                             selected = uiState.showCoordinateBadges,
                             onClick = onToggleCoordinateBadges,
-                            label = { Text("إحداثيات X,Y") },
+                            label = { Text("قياسات سم") },
                             modifier = Modifier.testTag("toggle_coords_chip")
                         )
                     }
