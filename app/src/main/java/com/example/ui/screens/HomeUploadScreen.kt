@@ -72,6 +72,7 @@ fun HomeUploadScreen(
     onPickImageClick: () -> Unit,
     onSampleSelected: (StudioSamplePortrait) -> Unit,
     onOpenTutorialMode: () -> Unit,
+    onMethodSelected: (DrawingMethod) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -287,7 +288,10 @@ fun HomeUploadScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(DrawingMethod.entries) { method ->
-                            MethodCapabilityChip(method = method)
+                            MethodCapabilityChip(
+                                method = method,
+                                onClick = { onMethodSelected(method) }
+                            )
                         }
                     }
                 }
@@ -363,11 +367,18 @@ fun HomeUploadScreen(
 }
 
 @Composable
-private fun MethodCapabilityChip(method: DrawingMethod) {
+private fun MethodCapabilityChip(
+    method: DrawingMethod,
+    onClick: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("home_method_card_${method.name.lowercase()}")
     ) {
         Column(
             modifier = Modifier

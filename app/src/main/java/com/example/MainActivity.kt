@@ -11,8 +11,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import com.example.firebase.configureAppCheck
+import com.example.model.DrawingMethod
 import com.example.ui.AtelierViewModel
+import com.example.ui.components.MethodsAcademyPanel
 import com.example.ui.screens.HomeUploadScreen
 import com.example.ui.screens.LoomisTutorialScreen
 import com.example.ui.screens.StudioWorkspaceScreen
@@ -54,6 +75,17 @@ class MainActivity : ComponentActivity() {
                             onBack = atelierViewModel::closeTutorialMode
                         )
                     }
+                    uiState.isInAcademyPreview -> {
+                        MethodsAcademyPreviewScreen(
+                            activeMethod = uiState.selectedMethod,
+                            onBack = atelierViewModel::closeMethodGuide,
+                            onApplyMethod = { method ->
+                                atelierViewModel.selectMethod(method)
+                                launchPhotoPicker()
+                            },
+                            onOpenTutorialMode = atelierViewModel::openTutorialMode
+                        )
+                    }
                     !uiState.isInWorkspace -> {
                         HomeUploadScreen(
                             samples = uiState.studioSamples,
@@ -61,7 +93,8 @@ class MainActivity : ComponentActivity() {
                             onSampleSelected = { sample ->
                                 atelierViewModel.analyzeSample(context, sample)
                             },
-                            onOpenTutorialMode = atelierViewModel::openTutorialMode
+                            onOpenTutorialMode = atelierViewModel::openTutorialMode,
+                            onMethodSelected = atelierViewModel::openMethodGuide
                         )
                     }
                     else -> {
@@ -94,5 +127,53 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MethodsAcademyPreviewScreen(
+    activeMethod: DrawingMethod,
+    onBack: () -> Unit,
+    onApplyMethod: (DrawingMethod) -> Unit,
+    onOpenTutorialMode: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("academy_preview_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.cd_back)
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = activeMethod.titleAr,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
+            )
+        }
+    ) { innerPadding ->
+        MethodsAcademyPanel(
+            activeMethod = activeMethod,
+            onApplyMethod = onApplyMethod,
+            onOpenTutorialMode = onOpenTutorialMode,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        )
     }
 }

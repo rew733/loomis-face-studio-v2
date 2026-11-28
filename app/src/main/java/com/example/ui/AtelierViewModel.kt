@@ -57,6 +57,7 @@ data class AtelierUiState(
     val isInteractiveLoomisGuide: Boolean = false,
     val loomisGuideState: LoomisGuideState = LoomisGuideState(),
     val isInTutorialMode: Boolean = false,
+    val isInAcademyPreview: Boolean = false,
     val isInWorkspace: Boolean = false
 ) {
     val studioSamples: List<StudioSamplePortrait>
@@ -90,6 +91,9 @@ class AtelierViewModel(
             _uiState.update {
                 it.copy(
                     isInWorkspace = true,
+                    isInAcademyPreview = false,
+                    isInTutorialMode = false,
+                    isInteractiveLoomisGuide = false,
                     analysisState = AnalysisUiState.Analyzing,
                     selectedLandmarkId = null,
                     currentStepIndex = 0,
@@ -121,6 +125,9 @@ class AtelierViewModel(
             _uiState.update {
                 it.copy(
                     isInWorkspace = true,
+                    isInAcademyPreview = false,
+                    isInTutorialMode = false,
+                    isInteractiveLoomisGuide = false,
                     analysisState = AnalysisUiState.Analyzing,
                     selectedLandmarkId = null,
                     currentStepIndex = 0,
@@ -325,11 +332,24 @@ class AtelierViewModel(
     }
 
     fun openTutorialMode() {
-        _uiState.update { it.copy(isInTutorialMode = true) }
+        _uiState.update { it.copy(isInTutorialMode = true, isInAcademyPreview = false) }
     }
 
     fun closeTutorialMode() {
         _uiState.update { it.copy(isInTutorialMode = false) }
+    }
+
+    fun openMethodGuide(method: DrawingMethod) {
+        _uiState.update {
+            it.copy(
+                selectedMethod = method,
+                isInAcademyPreview = true
+            )
+        }
+    }
+
+    fun closeMethodGuide() {
+        _uiState.update { it.copy(isInAcademyPreview = false) }
     }
 
     fun returnToHome() {
@@ -337,6 +357,7 @@ class AtelierViewModel(
             it.copy(
                 isInWorkspace = false,
                 isInTutorialMode = false,
+                isInAcademyPreview = false,
                 activeTab = StudioTab.CANVAS,
                 isPracticeSketchMode = false
             )

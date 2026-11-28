@@ -235,11 +235,60 @@ fun StudioWorkspaceScreen(
                     AnalyzingOverlayState(bitmap = uiState.activeBitmap)
                 }
                 is AnalysisUiState.Error -> {
-                    ErrorAnalysisState(
-                        message = state.message,
-                        onRetry = onRetryAnalysis,
-                        onPickAnother = onPickNewPhoto
-                    )
+                    val bitmap = uiState.activeBitmap
+                    if (uiState.isInteractiveLoomisGuide && bitmap != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "وضع دليل لوميس اليدوي (دون تحليل سحابي)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(
+                                        onClick = onRetryAnalysis,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(stringResource(R.string.error_retry))
+                                    }
+                                }
+                            }
+                            LoomisInteractiveGuideOverlay(
+                                bitmap = bitmap,
+                                guideState = uiState.loomisGuideState,
+                                photoOpacity = uiState.photoOpacity,
+                                onGuideStateChange = onUpdateLoomisGuide,
+                                onResetGuide = onResetLoomisGuide,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            )
+                        }
+                    } else {
+                        ErrorAnalysisState(
+                            message = state.message,
+                            canUseManualGuide = bitmap != null,
+                            onRetry = onRetryAnalysis,
+                            onPickAnother = onPickNewPhoto,
+                            onUseManualGuide = onToggleInteractiveLoomisGuide
+                        )
+                    }
                 }
                 is AnalysisUiState.Success -> {
                     val bitmap = uiState.activeBitmap
@@ -1067,8 +1116,10 @@ private fun AnalyzingOverlayState(bitmap: android.graphics.Bitmap?) {
 @Composable
 private fun ErrorAnalysisState(
     message: String,
+    canUseManualGuide: Boolean,
     onRetry: () -> Unit,
-    onPickAnother: () -> Unit
+    onPickAnother: () -> Unit,
+    onUseManualGuide: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1136,6 +1187,19 @@ private fun ErrorAnalysisState(
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.error_retry))
+                    }
+                }
+                if (canUseManualGuide) {
+                    FilledTonalButton(
+                        onClick = onUseManualGuide,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("error_use_manual_loomis_button")
+                    ) {
+                        Icon(Icons.Rounded.Architecture, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("استخدم دليل لوميس التفاعلي يدوياً على الصورة")
                     }
                 }
             }
