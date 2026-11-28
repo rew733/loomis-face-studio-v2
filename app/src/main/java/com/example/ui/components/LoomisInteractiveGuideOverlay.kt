@@ -65,19 +65,31 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import kotlin.math.asin
+import kotlin.math.PI
+
 @Immutable
 data class LoomisGuideState(
     val centerX: Float = 0.5f,
-    val centerY: Float = 0.42f,
+    val centerY: Float = 0.44f,
     val radius: Float = 0.24f, // fraction of min(fitWidth, fitHeight)
-    val yaw: Float = 0.22f,    // -0.85..0.85 (horizontal 3D head turn)
+    val yaw: Float = 0.0f,     // -0.92..0.92 (0 = front, ±0.42 = 3/4, ±0.88 = side)
     val pitch: Float = 0.0f,   // -0.55..0.55 (vertical 3D head pitch)
     val tiltDegrees: Float = 0f
 ) {
     companion object {
         fun fromAnalysis(analysis: PortraitAnalysisResult): LoomisGuideState {
             val l = analysis.loomis
-            val normalizedYaw = (analysis.yawDegrees / 60f).coerceIn(-0.8f, 0.8f)
+            val normalizedYaw = if (abs(analysis.yawDegrees) < 8f) {
+                0f
+            } else {
+                (analysis.yawDegrees / 90f).coerceIn(-0.92f, 0.92f)
+            }
             val normalizedPitch = (-analysis.pitchDegrees / 50f).coerceIn(-0.5f, 0.5f)
             val avgRadius = ((l.sphereRadiusX + l.sphereRadiusY) * 0.5f).coerceIn(0.12f, 0.40f)
             return LoomisGuideState(
@@ -92,6 +104,21 @@ data class LoomisGuideState(
     }
 }
 
+private data class LoomisAnglePreset(
+    val id: String,
+    val labelAr: String,
+    val yaw: Float,
+    val pitch: Float = 0f
+)
+
+private val LOOMIS_ANGLE_PRESETS = listOf(
+    LoomisAnglePreset("front", "أمامي", yaw = 0.0f),
+    LoomisAnglePreset("3q_right", "3/4 يمين", yaw = 0.42f),
+    LoomisAnglePreset("3q_left", "3/4 يسار", yaw = -0.42f),
+    LoomisAnglePreset("side_right", "جانبي يمين", yaw = 0.88f),
+    LoomisAnglePreset("side_left", "جانبي يسار", yaw = -0.88f)
+)
+
 private enum class ActiveGuideHandle {
     NONE,
     CENTER_MOVE,
@@ -101,8 +128,9 @@ private enum class ActiveGuideHandle {
 
 /**
  * Interactive drawing guide composable that renders the Andrew Loomis head construction
- * (cranial circle, 3D cross meridian & brow equator, cut side-plane oval, thirds, and jaw drop)
- * directly over a portrait image preview with draggable calibration handles.
+ * (cranial circle, 3D cross meridian & brow equator, front symmetrical temple slices or
+ * turned side-plane oval, thirds, and jaw drop) directly over a portrait image preview
+ * with draggable calibration handles and one-tap angle presets.
  */
 @Composable
 fun LoomisInteractiveGuideOverlay(
@@ -147,7 +175,9 @@ fun LoomisInteractiveGuideOverlay(
             rect.top + state.centerY * rect.height
         )
         val rPx = state.radius * min(rect.width, rect.height)
-        val crossLocal = Offset(state.yaw * rPx, state.pitch * rPx)
+        val yawRad = state.yaw * (PI / 2.0)
+        val sinY = sin(yawRad).toFloat()
+        val crossLocal = Offset(sinY * rPx * 0.92f, state.pitch * rPx)
         val crossWorld = center + rotateOffset(crossLocal, state.tiltDegrees)
         val resizeLocal = Offset(rPx, 0f)
         val resizeWorld = center + rotateOffset(resizeLocal, state.tiltDegrees)
@@ -186,6 +216,10 @@ fun LoomisInteractiveGuideOverlay(
 
                             activeHandle = when {
                                 distResize < handleHitPx -> ActiveGuideHandle.RADIUS_RESIZE
+                                // When front view (center and cross overlap), prioritize moving the circle unless
+                                // grabbing slightly closer to the gold handle or circle is already positioned.
+                                distCross < handleHitPx && distCenter > handleHitPx * 0.45f -> ActiveGuideHandle.CROSS_AIM
+                                distCenter < handleHitPx -> ActiveGuideHandle.CENTER_MOVE
                                 distCross < handleHitPx -> ActiveGuideHandle.CROSS_AIM
                                 distCenter < rPx * 0.92f -> ActiveGuideHandle.CENTER_MOVE
                                 else -> ActiveGuideHandle.CENTER_MOVE
@@ -221,9 +255,11 @@ fun LoomisInteractiveGuideOverlay(
                                 ActiveGuideHandle.CROSS_AIM -> {
                                     val rPx = (state.radius * minDim).coerceAtLeast(24f)
                                     val localVec = rotateOffset(contentPos - center, -state.tiltDegrees)
-                                    val nextYaw = (localVec.x / rPx).coerceIn(-0.85f, 0.85f)
+                                    val sinNorm = (localVec.x / (rPx * 0.92f)).coerceIn(-0.99f, 0.99f)
+                                    val rawYaw = (asin(sinNorm) / (PI / 2.0)).toFloat().coerceIn(-0.92f, 0.92f)
+                                    val snappedYaw = if (abs(rawYaw) < 0.06f) 0f else rawYaw
                                     val nextPitch = (localVec.y / rPx).coerceIn(-0.55f, 0.55f)
-                                    currentOnChange(state.copy(yaw = nextYaw, pitch = nextPitch))
+                                    currentOnChange(state.copy(yaw = snappedYaw, pitch = nextPitch))
                                 }
                                 ActiveGuideHandle.NONE -> Unit
                             }
@@ -305,7 +341,7 @@ fun LoomisInteractiveGuideOverlay(
             }
         }
 
-        // Interactive Telemetry & Tilt Calibration Bar
+        // Interactive Angle Presets, Telemetry & Tilt Calibration Bar
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -316,8 +352,54 @@ fun LoomisInteractiveGuideOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // One-tap Head Angle Presets (Front, 3/4, Side)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(LOOMIS_ANGLE_PRESETS, key = { it.id }) { preset ->
+                        val isSelected = when (preset.id) {
+                            "front" -> abs(guideState.yaw) < 0.10f
+                            "3q_right" -> guideState.yaw in 0.10f..0.68f
+                            "3q_left" -> guideState.yaw in -0.68f..-0.10f
+                            "side_right" -> guideState.yaw > 0.68f
+                            "side_left" -> guideState.yaw < -0.68f
+                            else -> false
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                onGuideStateChange(
+                                    guideState.copy(
+                                        yaw = preset.yaw,
+                                        pitch = preset.pitch
+                                    )
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = preset.labelAr,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("loomis_preset_${preset.id}")
+                        )
+                    }
+                }
+
+                val poseSummaryAr = when {
+                    abs(guideState.yaw) < 0.10f -> "أمامي"
+                    abs(guideState.yaw) > 0.68f -> "جانبي"
+                    else -> "ثلاثة أرباع"
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -326,11 +408,10 @@ fun LoomisInteractiveGuideOverlay(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "C:(%.0f%%, %.0f%%)  R:%.0f%%  Yaw:%+.0f°",
-                            guideState.centerX * 100f,
-                            guideState.centerY * 100f,
+                            "%s  •  R:%.0f%%  Yaw:%+.0f°",
+                            poseSummaryAr,
                             guideState.radius * 100f,
-                            guideState.yaw * 60f
+                            guideState.yaw * 90f
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
@@ -405,12 +486,20 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
     val r = state.radius * min(fitRect.width, fitRect.height)
     val dashed = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
 
+    // True 3D spherical projection for Loomis head method
+    val yawRad = state.yaw * (PI / 2.0)
+    val cosY = cos(yawRad).toFloat()
+    val sinY = sin(yawRad).toFloat()
+    val sideR = r * 0.667f                  // Loomis 2/3 cranial cut radius
+    val cutDist = r * 0.745f                // sqrt(1 - (2/3)^2) distance from center to flat temple cut
+    val isFrontView = abs(state.yaw) < 0.10f
+
     withTransform({
         rotate(degrees = state.tiltDegrees, pivot = center)
     }) {
         // 1. Cranial Circle (Loomis Ball)
         drawCircle(
-            color = colors.sanguine.copy(alpha = 0.08f),
+            color = colors.sanguine.copy(alpha = 0.06f),
             radius = r,
             center = center
         )
@@ -421,43 +510,74 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
             style = Stroke(width = if (activeHandle == ActiveGuideHandle.RADIUS_RESIZE) 6f else 4.5f)
         )
 
-        // 2. Cut Side-Plane Oval (2/3 radius, positioned opposite to head turn)
-        val sideRadiusY = r * 0.667f
-        val sideDir = if (state.yaw >= 0f) -1f else 1f
-        val sideOffsetX = sideDir * r * (0.48f - abs(state.yaw) * 0.14f)
-        val sideRadiusX = (sideRadiusY * (0.28f + abs(state.yaw) * 0.68f)).coerceIn(r * 0.14f, sideRadiusY)
-        val sideCenter = Offset(center.x + sideOffsetX, center.y)
+        // 2. Loomis Cut Side-Planes (Symmetrical outer temple slices for Front View, 3D oval when turned)
+        val crossX = center.x + sinY * r * 0.92f
+        val crossY = center.y + state.pitch * r
+        val thirdStep = sideR
+        val hairlineY = crossY - thirdStep
+        val noseY = crossY + thirdStep
+        val chinY = noseY + thirdStep
 
-        drawOval(
-            color = colors.blueprint.copy(alpha = 0.12f),
-            topLeft = Offset(sideCenter.x - sideRadiusX, sideCenter.y - sideRadiusY),
-            size = Size(sideRadiusX * 2f, sideRadiusY * 2f)
-        )
-        drawOval(
-            color = colors.blueprint,
-            topLeft = Offset(sideCenter.x - sideRadiusX, sideCenter.y - sideRadiusY),
-            size = Size(sideRadiusX * 2f, sideRadiusY * 2f),
-            style = Stroke(width = 3.5f)
-        )
-        // Side-plane crosshairs
-        drawLine(
-            color = colors.blueprint.copy(alpha = 0.8f),
-            start = Offset(sideCenter.x - sideRadiusX, sideCenter.y),
-            end = Offset(sideCenter.x + sideRadiusX, sideCenter.y),
-            strokeWidth = 2.2f,
-            pathEffect = dashed
-        )
-        drawLine(
-            color = colors.blueprint.copy(alpha = 0.8f),
-            start = Offset(sideCenter.x, sideCenter.y - sideRadiusY),
-            end = Offset(sideCenter.x, sideCenter.y + sideRadiusY),
-            strokeWidth = 2.2f,
-            pathEffect = dashed
-        )
+        if (isFrontView) {
+            val leftCutX = center.x - cutDist * cosY
+            val rightCutX = center.x + cutDist * cosY
+            val sliceHalfW = (r * 0.055f).coerceAtLeast(sideR * abs(sinY))
+
+            // Draw symmetrical left & right shaved temple slices on the outer edges of the head
+            for (cutX in listOf(leftCutX, rightCutX)) {
+                drawOval(
+                    color = colors.blueprint.copy(alpha = 0.10f),
+                    topLeft = Offset(cutX - sliceHalfW, center.y - sideR),
+                    size = Size(sliceHalfW * 2f, sideR * 2f)
+                )
+                drawOval(
+                    color = colors.blueprint,
+                    topLeft = Offset(cutX - sliceHalfW, center.y - sideR),
+                    size = Size(sliceHalfW * 2f, sideR * 2f),
+                    style = Stroke(width = 3.2f)
+                )
+                drawLine(
+                    color = colors.blueprint.copy(alpha = 0.85f),
+                    start = Offset(cutX, center.y - sideR),
+                    end = Offset(cutX, center.y + sideR),
+                    strokeWidth = 2.4f,
+                    pathEffect = dashed
+                )
+            }
+        } else {
+            val sideDir = if (state.yaw >= 0f) -1f else 1f
+            val sideCenter = Offset(center.x + sideDir * cutDist * cosY, center.y)
+            val sideRadiusX = (sideR * abs(sinY)).coerceIn(r * 0.08f, sideR)
+
+            drawOval(
+                color = colors.blueprint.copy(alpha = 0.12f),
+                topLeft = Offset(sideCenter.x - sideRadiusX, sideCenter.y - sideR),
+                size = Size(sideRadiusX * 2f, sideR * 2f)
+            )
+            drawOval(
+                color = colors.blueprint,
+                topLeft = Offset(sideCenter.x - sideRadiusX, sideCenter.y - sideR),
+                size = Size(sideRadiusX * 2f, sideR * 2f),
+                style = Stroke(width = 3.5f)
+            )
+            // Side-plane crosshairs (brow level & ear/jaw axis)
+            drawLine(
+                color = colors.blueprint.copy(alpha = 0.8f),
+                start = Offset(sideCenter.x - sideRadiusX, sideCenter.y),
+                end = Offset(sideCenter.x + sideRadiusX, sideCenter.y),
+                strokeWidth = 2.2f,
+                pathEffect = dashed
+            )
+            drawLine(
+                color = colors.blueprint.copy(alpha = 0.8f),
+                start = Offset(sideCenter.x, sideCenter.y - sideR),
+                end = Offset(sideCenter.x, sideCenter.y + sideR),
+                strokeWidth = 2.2f,
+                pathEffect = dashed
+            )
+        }
 
         // 3. Loomis Cross — Horizontal Brow Line (Curved Equator)
-        val crossX = center.x + state.yaw * r
-        val crossY = center.y + state.pitch * r
         val browPath = Path().apply {
             moveTo(center.x - r, center.y)
             quadraticTo(center.x, center.y + state.pitch * r * 1.9f, center.x + r, center.y)
@@ -468,12 +588,7 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
             style = Stroke(width = if (activeHandle == ActiveGuideHandle.CROSS_AIM) 5.5f else 4f, cap = StrokeCap.Round)
         )
 
-        // Hairline (+2/3 R up) and Nose Base (-2/3 R down) & Chin Drop (+1.33 R down)
-        val thirdStep = sideRadiusY
-        val hairlineY = crossY - thirdStep
-        val noseY = crossY + thirdStep
-        val chinY = noseY + thirdStep
-
+        // Hairline (+2/3 R up), Nose Base (-2/3 R down), & Chin Drop (+4/3 R down)
         val chordHalfWidth = sqrt((r * r - thirdStep * thirdStep).coerceAtLeast(0f))
         drawLine(
             color = colors.gold.copy(alpha = 0.72f),
@@ -484,23 +599,33 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
         )
         drawLine(
             color = colors.gold.copy(alpha = 0.78f),
-            start = Offset(center.x - r * 0.88f, noseY),
-            end = Offset(center.x + r * 0.88f, noseY),
+            start = Offset(center.x - r * 0.84f, noseY),
+            end = Offset(center.x + r * 0.84f, noseY),
             strokeWidth = 2.6f,
             pathEffect = dashed
         )
         drawLine(
             color = colors.gold.copy(alpha = 0.85f),
-            start = Offset(crossX - r * 0.45f, chinY),
-            end = Offset(crossX + r * 0.45f, chinY),
+            start = Offset(crossX - r * 0.42f, chinY),
+            end = Offset(crossX + r * 0.42f, chinY),
             strokeWidth = 3f
         )
 
-        // 4. Loomis Cross — Vertical Face Meridian (Curved over sphere + straight drop to chin)
+        // 4. Loomis Cross — Vertical Face Meridian
         val meridianPath = Path().apply {
-            moveTo(center.x, center.y - r)
-            quadraticTo(center.x + state.yaw * r * 1.65f, center.y, center.x + state.yaw * r * 0.92f, noseY)
-            lineTo(crossX, chinY)
+            if (isFrontView) {
+                moveTo(center.x, center.y - r)
+                lineTo(crossX, chinY)
+            } else {
+                moveTo(center.x, center.y - r)
+                quadraticTo(
+                    center.x + sinY * r * 1.35f,
+                    center.y,
+                    center.x + sinY * r * 0.92f,
+                    noseY
+                )
+                lineTo(crossX, chinY)
+            }
         }
         drawPath(
             path = meridianPath,
@@ -508,14 +633,31 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
             style = Stroke(width = if (activeHandle == ActiveGuideHandle.CROSS_AIM) 5.5f else 4.2f, cap = StrokeCap.Round)
         )
 
-        // 5. Jawline Guide connecting side-plane center -> jaw corner -> chin
-        val jawCorner = Offset(sideCenter.x, noseY + thirdStep * 0.25f)
-        val farCheek = Offset(center.x - sideDir * r * 0.82f, crossY + thirdStep * 0.55f)
+        // 5. Jawline Construction
         val jawPath = Path().apply {
-            moveTo(sideCenter.x, sideCenter.y)
-            lineTo(jawCorner.x, jawCorner.y)
-            lineTo(crossX, chinY)
-            lineTo(farCheek.x, farCheek.y)
+            if (isFrontView) {
+                val leftCutX = center.x - cutDist * cosY
+                val rightCutX = center.x + cutDist * cosY
+                val leftJaw = Offset(center.x - cutDist * 0.84f, noseY + thirdStep * 0.28f)
+                val rightJaw = Offset(center.x + cutDist * 0.84f, noseY + thirdStep * 0.28f)
+                moveTo(leftCutX, center.y)
+                lineTo(leftJaw.x, leftJaw.y)
+                lineTo(crossX, chinY)
+                lineTo(rightJaw.x, rightJaw.y)
+                lineTo(rightCutX, center.y)
+            } else {
+                val sideDir = if (state.yaw >= 0f) -1f else 1f
+                val sideCenter = Offset(center.x + sideDir * cutDist * cosY, center.y)
+                val jawCorner = Offset(sideCenter.x, noseY + thirdStep * 0.26f)
+                val farCheek = Offset(
+                    center.x - sideDir * r * (0.76f * cosY + 0.14f),
+                    crossY + thirdStep * 0.52f
+                )
+                moveTo(sideCenter.x, sideCenter.y)
+                lineTo(jawCorner.x, jawCorner.y)
+                lineTo(crossX, chinY)
+                lineTo(farCheek.x, farCheek.y)
+            }
         }
         drawPath(
             path = jawPath,
@@ -531,13 +673,16 @@ private fun DrawScope.drawInteractiveLoomisConstruction(
             ring = Color.White,
             active = activeHandle == ActiveGuideHandle.CENTER_MOVE
         )
-        // Cross Intersection Aim Pin (yaw/pitch)
-        drawHandlePin(
-            pos = Offset(crossX, crossY),
-            fill = colors.gold,
-            ring = colors.graphite,
-            active = activeHandle == ActiveGuideHandle.CROSS_AIM
-        )
+        // Cross Intersection Aim Pin (yaw/pitch) — offset ring slightly if overlapping center so both remain visible
+        val aimPinPos = Offset(crossX, crossY)
+        if (hypot(aimPinPos.x - center.x, aimPinPos.y - center.y) > 8f) {
+            drawHandlePin(
+                pos = aimPinPos,
+                fill = colors.gold,
+                ring = colors.graphite,
+                active = activeHandle == ActiveGuideHandle.CROSS_AIM
+            )
+        }
         // Outer Circle Radius Resize Pin
         drawHandlePin(
             pos = Offset(center.x + r, center.y),

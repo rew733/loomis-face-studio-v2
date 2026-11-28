@@ -37,6 +37,7 @@ import com.example.model.SketchStroke
 import com.example.ui.theme.AtelierOverlayColors
 import com.example.ui.theme.LocalAtelierOverlayColors
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -326,40 +327,73 @@ private fun DrawScope.drawLoomisOverlay(
         drawLine(colors.sanguine.copy(alpha = strokeAlpha(1)), Offset(sc.x, sc.y - cross), Offset(sc.x, sc.y + cross), strokeWidth = 3f)
     }
 
-    // Stage 2: Side Plane Cut Oval & Curved Center Axis
+    // Stage 2: Side Plane Cut Oval(s) & Curved Center Axis
     if (showStage(2)) {
-        val spc = toCanvas(loomis.sidePlaneCenter)
-        val srx = loomis.sidePlaneRadiusX * fitRect.width
-        val sry = loomis.sidePlaneRadiusY * fitRect.height
-        val sideTopLeft = Offset(spc.x - srx, spc.y - sry)
-        val sideSize = Size(srx * 2f, sry * 2f)
+        val sc = toCanvas(loomis.sphereCenter)
+        val rx = loomis.sphereRadiusX * fitRect.width
+        val ry = loomis.sphereRadiusY * fitRect.height
 
-        drawOval(
-            color = colors.blueprint.copy(alpha = if (stage == 2) 0.16f else 0.06f),
-            topLeft = sideTopLeft,
-            size = sideSize
-        )
-        drawOval(
-            color = colors.blueprint.copy(alpha = strokeAlpha(2)),
-            topLeft = sideTopLeft,
-            size = sideSize,
-            style = Stroke(width = strokeW(2, 4f))
-        )
-        // Side-plane internal cross
-        drawLine(
-            color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
-            start = Offset(spc.x - srx, spc.y),
-            end = Offset(spc.x + srx, spc.y),
-            strokeWidth = 2.5f,
-            pathEffect = dashed
-        )
-        drawLine(
-            color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
-            start = Offset(spc.x, spc.y - sry),
-            end = Offset(spc.x, spc.y + sry),
-            strokeWidth = 2.5f,
-            pathEffect = dashed
-        )
+        if (abs(analysis.yawDegrees) < 12f) {
+            // Front view: draw symmetrical left & right shaved temple slices on the outer edges
+            val cutDistX = rx * 0.75f
+            val sliceHalfW = rx * 0.08f
+            val sliceHalfH = ry * 0.667f
+            for (cutX in listOf(sc.x - cutDistX, sc.x + cutDistX)) {
+                val topLeft = Offset(cutX - sliceHalfW, sc.y - sliceHalfH)
+                val ovalSize = Size(sliceHalfW * 2f, sliceHalfH * 2f)
+                drawOval(
+                    color = colors.blueprint.copy(alpha = if (stage == 2) 0.14f else 0.05f),
+                    topLeft = topLeft,
+                    size = ovalSize
+                )
+                drawOval(
+                    color = colors.blueprint.copy(alpha = strokeAlpha(2)),
+                    topLeft = topLeft,
+                    size = ovalSize,
+                    style = Stroke(width = strokeW(2, 3.6f))
+                )
+                drawLine(
+                    color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
+                    start = Offset(cutX, sc.y - sliceHalfH),
+                    end = Offset(cutX, sc.y + sliceHalfH),
+                    strokeWidth = 2.4f,
+                    pathEffect = dashed
+                )
+            }
+        } else {
+            val spc = toCanvas(loomis.sidePlaneCenter)
+            val srx = loomis.sidePlaneRadiusX * fitRect.width
+            val sry = loomis.sidePlaneRadiusY * fitRect.height
+            val sideTopLeft = Offset(spc.x - srx, spc.y - sry)
+            val sideSize = Size(srx * 2f, sry * 2f)
+
+            drawOval(
+                color = colors.blueprint.copy(alpha = if (stage == 2) 0.16f else 0.06f),
+                topLeft = sideTopLeft,
+                size = sideSize
+            )
+            drawOval(
+                color = colors.blueprint.copy(alpha = strokeAlpha(2)),
+                topLeft = sideTopLeft,
+                size = sideSize,
+                style = Stroke(width = strokeW(2, 4f))
+            )
+            // Side-plane internal cross
+            drawLine(
+                color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
+                start = Offset(spc.x - srx, spc.y),
+                end = Offset(spc.x + srx, spc.y),
+                strokeWidth = 2.5f,
+                pathEffect = dashed
+            )
+            drawLine(
+                color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
+                start = Offset(spc.x, spc.y - sry),
+                end = Offset(spc.x, spc.y + sry),
+                strokeWidth = 2.5f,
+                pathEffect = dashed
+            )
+        }
 
         // Vertical central meridian axis
         drawSmoothCurve(
