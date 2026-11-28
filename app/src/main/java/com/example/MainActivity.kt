@@ -134,6 +134,8 @@ class MainActivity : ComponentActivity() {
                             onOpenEngineSettings = atelierViewModel::openEngineSettings,
                             onSelectPaperScalePreset = atelierViewModel::selectPaperScalePreset,
                             onCustomHeadHeightChange = atelierViewModel::updateCustomHeadHeightCm,
+                            onInspectLandmarkOnCanvas = atelierViewModel::inspectLandmarkOnCanvas,
+                            onClearLandmarkFocus = atelierViewModel::clearLandmarkFocus,
                             onInspectMeasurementOnCanvas = atelierViewModel::inspectMeasurementOnCanvas,
                             onClearHighlightedMeasurement = atelierViewModel::clearHighlightedMeasurement
                         )
@@ -145,8 +147,11 @@ class MainActivity : ComponentActivity() {
                         currentConfig = uiState.engineConfig,
                         isFirebaseReady = uiState.isFirebaseReady,
                         onDismiss = atelierViewModel::closeEngineSettings,
-                        onSave = { mode, apiKey ->
-                            atelierViewModel.saveEngineSettings(context, mode, apiKey)
+                        onSave = { mode, apiKey, modelName ->
+                            atelierViewModel.saveEngineSettings(context, mode, apiKey, modelName)
+                        },
+                        onTestModel = { apiKey, modelName ->
+                            atelierViewModel.testGeminiModelConnection(apiKey, modelName)
                         }
                     )
                 }

@@ -162,65 +162,129 @@ class OnDevicePortraitAnalyzer {
         val lowerLipCenter = lowerLipPts.getOrNull(lowerLipPts.size / 2)?.let(::norm)
             ?: NormalizedPoint((mouthLeftCorner.x + mouthRightCorner.x) * 0.5f, (mouthLeftCorner.y + mouthRightCorner.y) * 0.5f + boxH * 0.04f)
 
-        // Chin, Hairline, Cranium top, Cheekbones, Jaw corners from ML Kit Face Oval Contour
-        val chinTip = faceOval.maxByOrNull { it.y }?.let(::norm)
-            ?: NormalizedPoint(noseBaseCenter.x, boxBottom)
-        val foreheadTop = faceOval.minByOrNull { it.y }?.let(::norm)
-            ?: NormalizedPoint(glabella.x, boxTop)
-
-        val midThirdH = (noseBaseCenter.y - glabella.y).coerceIn(boxH * 0.22f, boxH * 0.45f)
-        val hairlineCenter = NormalizedPoint(
-            x = (foreheadTop.x * 0.55f + glabella.x * 0.45f),
-            y = min(foreheadTop.y, glabella.y - midThirdH * 0.92f)
-        ).clamped()
-        val topOfHead = NormalizedPoint(
-            x = hairlineCenter.x,
-            y = (hairlineCenter.y - midThirdH * 0.52f).coerceAtLeast(0.02f)
-        ).clamped()
-
-        // Cheekbones (widest face-oval points around nose-bridge/tip height)
-        val cheekBand = faceOval.filter { p ->
-            val ny = p.y / imgH
-            ny in (noseBridge.y - boxH * 0.05f)..(noseBaseCenter.y + boxH * 0.06f)
-        }
-        val leftCheekbone = (cheekBand.minByOrNull { it.x } ?: faceOval.minByOrNull { it.x })?.let(::norm)
-            ?: NormalizedPoint(boxLeft, noseTip.y)
-        val rightCheekbone = (cheekBand.maxByOrNull { it.x } ?: faceOval.maxByOrNull { it.x })?.let(::norm)
-            ?: NormalizedPoint(boxRight, noseTip.y)
-
-        // Jaw corners (face-oval points around mouth level)
-        val jawBand = faceOval.filter { p ->
-            val ny = p.y / imgH
-            ny in (noseBaseCenter.y + boxH * 0.04f)..(lowerLipCenter.y + boxH * 0.14f)
-        }
-        val leftJawCorner = jawBand.minByOrNull { it.x }?.let(::norm)
-            ?: NormalizedPoint(leftCheekbone.x + boxW * 0.08f, mouthLeftCorner.y + boxH * 0.06f)
-        val rightJawCorner = jawBand.maxByOrNull { it.x }?.let(::norm)
-            ?: NormalizedPoint(rightCheekbone.x - boxW * 0.08f, mouthRightCorner.y + boxH * 0.06f)
-
         // Real 3D Euler Angles from ML Kit
         // Note: ML Kit headEulerAngleY > 0 means head turned toward viewer's left (subject's right).
         // Invert sign so +yaw = facing viewer's right, -yaw = facing viewer's left (matching Loomis guide convention).
         val yawDegrees = (-face.headEulerAngleY).coerceIn(-75f, 75f)
         val pitchDegrees = face.headEulerAngleX.coerceIn(-40f, 40f)
-        val tiltDegrees = (-face.headEulerAngleZ).coerceIn(-35f, 35f)
 
-        // Compute geometrically accurate Loomis Cranial Sphere from topOfHead -> noseBaseCenter
-        val craniumSpanY = (noseBaseCenter.y - topOfHead.y).coerceIn(0.16f, 0.72f)
-        val sphereRadiusY = (craniumSpanY * 0.56f).coerceIn(0.09f, 0.40f)
-        // A true circle in pixel space has rx / ry = 1 / aspectRatio (adjusted slightly for skull width)
-        val faceWidthSpan = abs(rightCheekbone.x - leftCheekbone.x).coerceIn(0.12f, 0.80f)
-        val idealCircleRx = sphereRadiusY / aspectRatio
-        val sphereRadiusX = ((idealCircleRx * 0.65f) + (faceWidthSpan * 0.56f * 0.35f)).coerceIn(0.09f, 0.42f)
+        // Build exact tilted head orthonormal basis in pixel space:
+        // uAxis points viewer-left -> viewer-right along the eye line
+        // vAxis points perpendicular downward from forehead -> chin
+        val eyeDxPx = (rightEyeCenter.x - leftEyeCenter.x) * imgW
+        val eyeDyPx = (rightEyeCenter.y - leftEyeCenter.y) * imgH
+        val eyeDistPx = hypot(eyeDxPx, eyeDyPx).coerceAtLeast(1f)
+        val ux = eyeDxPx / eyeDistPx
+        val uy = eyeDyPx / eyeDistPx
+        val vx = -uy
+        val vy = ux
+        val computedTiltFromEyesDeg = Math.toDegrees(kotlin.math.atan2(uy.toDouble(), ux.toDouble())).toFloat()
+            .coerceIn(-35f, 35f)
+        val tiltDegrees = if (eyeDistPx > imgW * 0.04f) {
+            computedTiltFromEyesDeg
+        } else {
+            (-face.headEulerAngleZ).coerceIn(-35f, 35f)
+        }
 
-        // Shift sphere center horizontally behind the face mask when turned in 3/4 or profile
+        fun toPx(p: NormalizedPoint): Pair<Float, Float> = (p.x * imgW) to (p.y * imgH)
+        fun fromPx(px: Float, py: Float): NormalizedPoint = NormalizedPoint(px / imgW, py / imgH).clamped()
+        fun projectAlongV(from: NormalizedPoint, to: NormalizedPoint): Float {
+            val (fx, fy) = toPx(from)
+            val (tx, ty) = toPx(to)
+            return (tx - fx) * vx + (ty - fy) * vy
+        }
+        fun projectAlongU(from: NormalizedPoint, to: NormalizedPoint): Float {
+            val (fx, fy) = toPx(from)
+            val (tx, ty) = toPx(to)
+            return (tx - fx) * ux + (ty - fy) * uy
+        }
+
+        // Chin & forehead points from ML Kit Face Oval Contour (projected along tilted vAxis!)
+        val (glabPxX, glabPxY) = toPx(glabella)
+        val chinTip = faceOval.maxByOrNull { p ->
+            (p.x - glabPxX) * vx + (p.y - glabPxY) * vy
+        }?.let(::norm) ?: NormalizedPoint(noseBaseCenter.x, boxBottom)
+
+        val foreheadTop = faceOval.minByOrNull { p ->
+            (p.x - glabPxX) * vx + (p.y - glabPxY) * vy
+        }?.let(::norm) ?: fromPx(glabPxX - vx * (boxH * imgH * 0.34f), glabPxY - vy * (boxH * imgH * 0.34f))
+
+        // Cheekbones (widest face-oval points along tilted uAxis around nose-bridge/tip height)
+        val noseBridgeV = projectAlongV(glabella, noseBridge)
+        val noseBaseV = projectAlongV(glabella, noseBaseCenter).coerceAtLeast(eyeDistPx * 0.55f)
+        val cheekBand = faceOval.filter { p ->
+            val pv = (p.x - glabPxX) * vx + (p.y - glabPxY) * vy
+            pv in (noseBridgeV - noseBaseV * 0.25f)..(noseBaseV + noseBaseV * 0.25f)
+        }
+        val leftCheekbone = (cheekBand.minByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        } ?: faceOval.minByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        })?.let(::norm) ?: NormalizedPoint(boxLeft, noseTip.y)
+
+        val rightCheekbone = (cheekBand.maxByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        } ?: faceOval.maxByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        })?.let(::norm) ?: NormalizedPoint(boxRight, noseTip.y)
+
+        // Jaw corners (face-oval points along lower third around mouth level)
+        val lowerLipV = projectAlongV(glabella, lowerLipCenter)
+        val jawBand = faceOval.filter { p ->
+            val pv = (p.x - glabPxX) * vx + (p.y - glabPxY) * vy
+            pv in (noseBaseV + noseBaseV * 0.15f)..(lowerLipV + noseBaseV * 0.45f)
+        }
+        val leftJawCorner = jawBand.minByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        }?.let(::norm) ?: NormalizedPoint(leftCheekbone.x + boxW * 0.08f, mouthLeftCorner.y + boxH * 0.06f)
+
+        val rightJawCorner = jawBand.maxByOrNull { p ->
+            (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
+        }?.let(::norm) ?: NormalizedPoint(rightCheekbone.x - boxW * 0.08f, mouthRightCorner.y + boxH * 0.06f)
+
+        // Classical Andrew Loomis Cranial Sphere tightly fitted in the tilted head frame:
+        // - Middle third = brow (glabella) to nose base along vAxis
+        // - Face width = left cheekbone to right cheekbone along uAxis
+        val midThirdPx = noseBaseV.coerceIn(imgH * 0.06f, imgH * 0.34f)
+        val faceWidthPx = abs(projectAlongU(leftCheekbone, rightCheekbone)).coerceIn(imgW * 0.10f, imgW * 0.85f)
+
+        // Tightly fit the cranial sphere radius to the actual skull width & vertical thirds
+        // (In Loomis, sphere diameter ≈ face width × 1.06, and R ≈ 1.42 × middle third)
+        val radiusFromWidth = faceWidthPx * 0.53f
+        val radiusFromThird = midThirdPx * 1.40f
+        val sphereRadiusPx = (radiusFromWidth * 0.65f + radiusFromThird * 0.35f)
+            .coerceIn(min(imgW, imgH) * 0.09f, min(imgW, imgH) * 0.42f)
+
+        // True geometric circle in pixel space -> convert to normalized X and Y radii
+        val sphereRadiusX = (sphereRadiusPx / imgW).coerceIn(0.08f, 0.42f)
+        val sphereRadiusY = (sphereRadiusPx / imgH).coerceIn(0.08f, 0.42f)
+
+        // Place sphere center on the tilted central face axis right near the brow/eye bridge
         val yawRad = Math.toRadians(yawDegrees.toDouble())
         val sinYaw = sin(yawRad).toFloat()
         val cosYaw = cos(yawRad).toFloat()
-        val sphereCenter = NormalizedPoint(
-            x = ((leftCheekbone.x + rightCheekbone.x) * 0.5f - sinYaw * sphereRadiusX * 0.16f),
-            y = (topOfHead.y + sphereRadiusY * 0.96f)
-        ).clamped()
+        val midCheekPxX = (leftCheekbone.x + rightCheekbone.x) * 0.5f * imgW
+        val midCheekPxY = (leftCheekbone.y + rightCheekbone.y) * 0.5f * imgH
+        // Blend glabella horizontal alignment with cheekbone midpoint, plus small 3/4 skull back-shift
+        val axisAnchorU = ((midCheekPxX - glabPxX) * ux + (midCheekPxY - glabPxY) * uy) * 0.35f -
+            sinYaw * sphereRadiusPx * 0.18f
+        // Center vertically at glabella + slight drop (0.12 × midThirdPx) so top sits at skull crown & bottom near nose base
+        val sphereCenterPxX = glabPxX + ux * axisAnchorU + vx * (midThirdPx * 0.12f)
+        val sphereCenterPxY = glabPxY + uy * axisAnchorU + vy * (midThirdPx * 0.12f)
+        val sphereCenter = fromPx(sphereCenterPxX, sphereCenterPxY)
+
+        // Hairline & Top of Head strictly aligned along the tilted central axis!
+        val detectedForeheadUpPx = (-projectAlongV(glabella, foreheadTop)).coerceIn(midThirdPx * 0.65f, midThirdPx * 1.25f)
+        val upperThirdPx = (detectedForeheadUpPx * 0.45f + midThirdPx * 0.55f)
+        val hairlineCenter = fromPx(
+            glabPxX - vx * upperThirdPx,
+            glabPxY - vy * upperThirdPx
+        )
+        // Top of skull kisses the top crown of the Loomis cranial sphere along the tilted axis
+        val topOfHead = fromPx(
+            sphereCenterPxX - vx * sphereRadiusPx,
+            sphereCenterPxY - vy * sphereRadiusPx
+        )
 
         val visibleSide = when {
             abs(yawDegrees) < 12f -> "both"
@@ -228,20 +292,23 @@ class OnDevicePortraitAnalyzer {
             else -> "right"
         }
 
-        // Loomis 2/3 Side Plane Oval
+        // Loomis 2/3 Side Plane Oval in the tilted head frame
         val sideDir = if (yawDegrees >= 0f) -1f else 1f
-        val sidePlaneRadiusY = (sphereRadiusY * 0.667f).coerceIn(0.05f, 0.28f)
-        val sidePlaneRadiusX = if (abs(yawDegrees) < 12f) {
-            (sphereRadiusX * 0.12f).coerceIn(0.03f, 0.20f)
+        val sidePlaneRadiusPxY = sphereRadiusPx * 0.667f
+        val sidePlaneRadiusPxX = if (abs(yawDegrees) < 12f) {
+            sphereRadiusPx * 0.08f
         } else {
-            (sphereRadiusX * 0.667f * abs(sinYaw).coerceAtLeast(0.28f)).coerceIn(0.04f, 0.26f)
+            sphereRadiusPx * 0.667f * abs(sinYaw).coerceAtLeast(0.28f)
         }
-        val sidePlaneCenter = NormalizedPoint(
-            x = sphereCenter.x + sideDir * sphereRadiusX * 0.74f * cosYaw.coerceAtLeast(0.12f),
-            y = glabella.y + sphereRadiusY * 0.08f
-        ).clamped()
+        val sidePlaneRadiusX = (sidePlaneRadiusPxX / imgW).coerceIn(0.03f, 0.28f)
+        val sidePlaneRadiusY = (sidePlaneRadiusPxY / imgH).coerceIn(0.05f, 0.30f)
+        val sideOffsetPx = sideDir * sphereRadiusPx * 0.745f * cosYaw.coerceAtLeast(0.12f)
+        val sidePlaneCenter = fromPx(
+            sphereCenterPxX + ux * sideOffsetPx,
+            sphereCenterPxY + uy * sideOffsetPx
+        )
 
-        // Ears from ML Kit landmarks or Loomis side-plane anchor
+        // Ears from ML Kit landmarks or Loomis side-plane anchor (tilted frame)
         val earLandmarks = listOfNotNull(
             face.getLandmark(FaceLandmark.LEFT_EAR)?.position?.let(::norm),
             face.getLandmark(FaceLandmark.RIGHT_EAR)?.position?.let(::norm)
@@ -251,14 +318,10 @@ class OnDevicePortraitAnalyzer {
             "right" -> earLandmarks.maxByOrNull { it.x }
             else -> earLandmarks.firstOrNull()
         }
-        val earTop = NormalizedPoint(
-            x = chosenEar?.x ?: sidePlaneCenter.x,
-            y = glabella.y + sphereRadiusY * 0.08f
-        ).clamped()
-        val earBottom = NormalizedPoint(
-            x = chosenEar?.x ?: sidePlaneCenter.x,
-            y = noseBaseCenter.y + sphereRadiusY * 0.04f
-        ).clamped()
+        val earBaseX = (chosenEar?.x ?: sidePlaneCenter.x) * imgW
+        val earBaseY = (chosenEar?.y ?: sidePlaneCenter.y) * imgH
+        val earTop = fromPx(earBaseX - vx * (midThirdPx * 0.42f), earBaseY - vy * (midThirdPx * 0.42f))
+        val earBottom = fromPx(earBaseX + vx * (midThirdPx * 0.58f), earBaseY + vy * (midThirdPx * 0.58f))
 
         val landmarkMap = mapOf(
             "topOfHead" to topOfHead,

@@ -71,7 +71,8 @@ data class AtelierUiState(
     val showEngineSettingsDialog: Boolean = false,
     val paperScalePreset: PaperScalePreset = PaperScalePreset.A4,
     val customHeadHeightCm: Float? = null,
-    val highlightedMeasurement: HighlightedMeasurement? = null
+    val highlightedMeasurement: HighlightedMeasurement? = null,
+    val isLandmarkFocusActive: Boolean = false
 ) {
     val studioSamples: List<StudioSamplePortrait>
         get() = listOf(
@@ -124,7 +125,12 @@ class AtelierViewModel(
         _uiState.update { it.copy(showEngineSettingsDialog = false) }
     }
 
-    fun saveEngineSettings(context: Context, mode: AnalysisEngineMode, personalApiKey: String) {
+    fun saveEngineSettings(
+        context: Context,
+        mode: AnalysisEngineMode,
+        personalApiKey: String,
+        geminiModelName: String
+    ) {
         val appContext = context.applicationContext
         val prefs = AnalysisEnginePreferences(appContext)
         prefs.saveMode(mode)
@@ -133,6 +139,7 @@ class AtelierViewModel(
         } else {
             prefs.savePersonalApiKey(personalApiKey)
         }
+        prefs.saveGeminiModelName(geminiModelName)
         val updatedConfig = prefs.load()
         _uiState.update {
             it.copy(
@@ -142,6 +149,11 @@ class AtelierViewModel(
             )
         }
     }
+
+    suspend fun testGeminiModelConnection(
+        apiKey: String,
+        modelName: String
+    ): Result<String> = repository.testPersonalGeminiModel(apiKey, modelName)
 
     fun dismissFallbackNotice() {
         _uiState.update { it.copy(fallbackNoticeAr = null) }
@@ -162,6 +174,7 @@ class AtelierViewModel(
                     fallbackNoticeAr = null,
                     selectedLandmarkId = null,
                     highlightedMeasurement = null,
+                    isLandmarkFocusActive = false,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -201,6 +214,7 @@ class AtelierViewModel(
                     fallbackNoticeAr = null,
                     selectedLandmarkId = null,
                     highlightedMeasurement = null,
+                    isLandmarkFocusActive = false,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -307,6 +321,7 @@ class AtelierViewModel(
                 selectedMethod = if (entering) DrawingMethod.LOOMIS else state.selectedMethod,
                 isPracticeSketchMode = if (entering) false else state.isPracticeSketchMode,
                 highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
+                isLandmarkFocusActive = if (entering) false else state.isLandmarkFocusActive,
                 loomisGuideState = initializedGuide
             )
         }
@@ -360,9 +375,28 @@ class AtelierViewModel(
         _uiState.update {
             it.copy(
                 selectedLandmarkId = landmarkId,
+                isLandmarkFocusActive = false,
                 highlightedMeasurement = if (landmarkId != null) null else it.highlightedMeasurement
             )
         }
+    }
+
+    fun inspectLandmarkOnCanvas(landmarkId: String) {
+        _uiState.update {
+            it.copy(
+                selectedLandmarkId = landmarkId,
+                isLandmarkFocusActive = true,
+                highlightedMeasurement = null,
+                isInteractiveLoomisGuide = false,
+                isPracticeSketchMode = false,
+                showLandmarks = true,
+                activeTab = StudioTab.CANVAS
+            )
+        }
+    }
+
+    fun clearLandmarkFocus() {
+        _uiState.update { it.copy(isLandmarkFocusActive = false) }
     }
 
     fun inspectMeasurementOnCanvas(measurement: HighlightedMeasurement) {
@@ -370,6 +404,7 @@ class AtelierViewModel(
             it.copy(
                 highlightedMeasurement = measurement,
                 selectedLandmarkId = null,
+                isLandmarkFocusActive = false,
                 isInteractiveLoomisGuide = false,
                 isPracticeSketchMode = false,
                 activeTab = StudioTab.CANVAS
@@ -408,6 +443,7 @@ class AtelierViewModel(
                 isPracticeSketchMode = entering,
                 isInteractiveLoomisGuide = if (entering) false else state.isInteractiveLoomisGuide,
                 highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
+                isLandmarkFocusActive = if (entering) false else state.isLandmarkFocusActive,
                 photoOpacity = if (entering && state.photoOpacity > 0.5f) 0.28f else state.photoOpacity
             )
         }

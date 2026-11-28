@@ -63,6 +63,7 @@ fun PortraitDraftingCanvas(
     onStrokeFinished: (List<NormalizedPoint>) -> Unit,
     drawingScale: DrawingScaleMetrics? = null,
     highlightedMeasurement: HighlightedMeasurement? = null,
+    isFocusHighlightActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -183,6 +184,9 @@ fun PortraitDraftingCanvas(
 
                     val effectiveScale = drawingScale ?: analysis.computeDrawingScale()
                     val headBounds = analysis.computeHeadBounds()
+                    val isSpotlightActive = highlightedMeasurement != null ||
+                        (isFocusHighlightActive && selectedLandmarkId != null)
+                    val dimMultiplier = if (isSpotlightActive) 0.16f else 1f
 
                     if (showConstruction) {
                         val stage = progressiveStage
@@ -193,6 +197,7 @@ fun PortraitDraftingCanvas(
                                 toCanvas = ::toCanvas,
                                 colors = overlayColors,
                                 stage = stage,
+                                dimMultiplier = dimMultiplier,
                                 labelPaint = labelPaint,
                                 badgeBgPaint = badgeBgPaint
                             )
@@ -201,13 +206,15 @@ fun PortraitDraftingCanvas(
                                 fitRect = fitRect,
                                 toCanvas = ::toCanvas,
                                 colors = overlayColors,
-                                stage = stage
+                                stage = stage,
+                                dimMultiplier = dimMultiplier
                             )
                             DrawingMethod.ASARO -> drawAsaroOverlay(
                                 analysis = analysis,
                                 toCanvas = ::toCanvas,
                                 colors = overlayColors,
-                                stage = stage
+                                stage = stage,
+                                alphaMultiplier = dimMultiplier
                             )
                             DrawingMethod.GRID -> drawGridProportionsOverlay(
                                 analysis = analysis,
@@ -217,6 +224,7 @@ fun PortraitDraftingCanvas(
                                 toCanvas = ::toCanvas,
                                 colors = overlayColors,
                                 stage = stage,
+                                dimMultiplier = dimMultiplier,
                                 labelPaint = labelPaint,
                                 badgeBgPaint = badgeBgPaint
                             )
@@ -225,7 +233,17 @@ fun PortraitDraftingCanvas(
                                 fitRect = fitRect,
                                 toCanvas = ::toCanvas,
                                 colors = overlayColors,
-                                stage = stage
+                                stage = stage,
+                                dimMultiplier = dimMultiplier
+                            )
+                        }
+
+                        // Subtle dark spotlight veil over photo & background lines when inspecting a specific measurement/landmark
+                        if (isSpotlightActive) {
+                            drawRect(
+                                color = Color.Black.copy(alpha = 0.30f),
+                                topLeft = Offset(fitRect.left, fitRect.top),
+                                size = Size(fitRect.width, fitRect.height)
                             )
                         }
 
@@ -237,16 +255,24 @@ fun PortraitDraftingCanvas(
                                 drawingScale = effectiveScale,
                                 toCanvas = ::toCanvas,
                                 selectedLandmarkId = selectedLandmarkId,
-                                showAllCoords = showCoordinateBadges || selectedMethod == DrawingMethod.GRID,
+                                isFocusedLandmark = isFocusHighlightActive && highlightedMeasurement == null,
+                                showAllCoords = !isSpotlightActive && (showCoordinateBadges || selectedMethod == DrawingMethod.GRID),
                                 stage = stage,
+                                dimOtherLandmarks = isSpotlightActive,
                                 colors = overlayColors,
                                 labelPaint = labelPaint,
                                 badgeBgPaint = badgeBgPaint
                             )
                         }
+                    } else if (isSpotlightActive) {
+                        drawRect(
+                            color = Color.Black.copy(alpha = 0.30f),
+                            topLeft = Offset(fitRect.left, fitRect.top),
+                            size = Size(fitRect.width, fitRect.height)
+                        )
                     }
 
-                    // 3b. Active Tapped Measurement Highlight Ruler Overlay (always visible when selected)
+                    // 3b. Active Tapped Measurement Highlight Ruler Overlay (always prominent on top)
                     if (highlightedMeasurement != null) {
                         drawHighlightedMeasurementOverlay(
                             measurement = highlightedMeasurement,
@@ -316,76 +342,77 @@ private fun DrawScope.drawLoomisOverlay(
     toCanvas: (NormalizedPoint) -> Offset,
     colors: AtelierOverlayColors,
     stage: Int?,
+    dimMultiplier: Float = 1f,
     labelPaint: Paint,
     badgeBgPaint: Paint
 ) {
     val loomis = analysis.loomis
-    val dashed = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+    val dashed = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
     fun showStage(req: Int): Boolean = stage == null || stage >= req
-    fun strokeAlpha(req: Int): Float = when {
+    fun strokeAlpha(req: Int): Float = (when {
         stage == null -> 0.92f
         stage == req -> 1.0f
         else -> 0.45f
-    }
+    }) * dimMultiplier
     fun strokeW(req: Int, base: Float): Float = if (stage == req) base * 1.45f else base
 
-    // Stage 1: Main Cranial Sphere
-    if (showStage(1)) {
-        val sc = toCanvas(loomis.sphereCenter)
-        val rx = loomis.sphereRadiusX * fitRect.width
-        val ry = loomis.sphereRadiusY * fitRect.height
-        val sphereTopLeft = Offset(sc.x - rx, sc.y - ry)
-        val sphereSize = Size(rx * 2f, ry * 2f)
+    val sc = toCanvas(loomis.sphereCenter)
+    val rx = loomis.sphereRadiusX * fitRect.width
+    val ry = loomis.sphereRadiusY * fitRect.height
+    val trueR = (rx + ry) * 0.5f
 
-        drawOval(
-            color = colors.sanguine.copy(alpha = if (stage == 1) 0.12f else 0.04f),
-            topLeft = sphereTopLeft,
-            size = sphereSize
-        )
-        drawOval(
-            color = colors.sanguine.copy(alpha = strokeAlpha(1)),
-            topLeft = sphereTopLeft,
-            size = sphereSize,
-            style = Stroke(width = strokeW(1, 4.5f))
-        )
-        // Sphere center crosshair
-        val cross = 12f
-        drawLine(colors.sanguine.copy(alpha = strokeAlpha(1)), Offset(sc.x - cross, sc.y), Offset(sc.x + cross, sc.y), strokeWidth = 3f)
-        drawLine(colors.sanguine.copy(alpha = strokeAlpha(1)), Offset(sc.x, sc.y - cross), Offset(sc.x, sc.y + cross), strokeWidth = 3f)
+    // Stage 1: Main Cranial Circle (always a true geometric circle rotated with head tilt)
+    if (showStage(1)) {
+        withTransform({
+            rotate(degrees = analysis.tiltDegrees, pivot = sc)
+        }) {
+            drawCircle(
+                color = colors.sanguine.copy(alpha = (if (stage == 1) 0.11f else 0.03f) * dimMultiplier),
+                radius = trueR,
+                center = sc
+            )
+            drawCircle(
+                color = colors.sanguine.copy(alpha = strokeAlpha(1)),
+                radius = trueR,
+                center = sc,
+                style = Stroke(width = strokeW(1, 4.4f))
+            )
+            // Sphere center crosshair aligned to head tilt
+            val cross = 10f
+            drawLine(colors.sanguine.copy(alpha = strokeAlpha(1)), Offset(sc.x - cross, sc.y), Offset(sc.x + cross, sc.y), strokeWidth = 2.6f)
+            drawLine(colors.sanguine.copy(alpha = strokeAlpha(1)), Offset(sc.x, sc.y - cross), Offset(sc.x, sc.y + cross), strokeWidth = 2.6f)
+        }
     }
 
-    // Stage 2: Side Plane Cut Oval(s) & Curved Center Axis
+    // Stage 2: Side Plane Cuts (aligned to head tilt!) & Central Meridian Axis
     if (showStage(2)) {
-        val sc = toCanvas(loomis.sphereCenter)
-        val rx = loomis.sphereRadiusX * fitRect.width
-        val ry = loomis.sphereRadiusY * fitRect.height
-
         if (abs(analysis.yawDegrees) < 12f) {
-            // Front view: draw symmetrical left & right shaved temple slices on the outer edges
-            val cutDistX = rx * 0.75f
-            val sliceHalfW = rx * 0.08f
-            val sliceHalfH = ry * 0.667f
-            for (cutX in listOf(sc.x - cutDistX, sc.x + cutDistX)) {
-                val topLeft = Offset(cutX - sliceHalfW, sc.y - sliceHalfH)
-                val ovalSize = Size(sliceHalfW * 2f, sliceHalfH * 2f)
-                drawOval(
-                    color = colors.blueprint.copy(alpha = if (stage == 2) 0.14f else 0.05f),
-                    topLeft = topLeft,
-                    size = ovalSize
+            // Front view: textbook Loomis tilted 2/3 inner circle + symmetrical tilted temple cut lines
+            withTransform({
+                rotate(degrees = analysis.tiltDegrees, pivot = sc)
+            }) {
+                val innerR = trueR * 0.667f
+                // Inner 2/3 dashed reference circle (marks hairline top, nose base bottom, temple cuts)
+                drawCircle(
+                    color = colors.gold.copy(alpha = strokeAlpha(2) * 0.78f),
+                    radius = innerR,
+                    center = sc,
+                    style = Stroke(width = strokeW(2, 2.8f), pathEffect = dashed)
                 )
-                drawOval(
-                    color = colors.blueprint.copy(alpha = strokeAlpha(2)),
-                    topLeft = topLeft,
-                    size = ovalSize,
-                    style = Stroke(width = strokeW(2, 3.6f))
-                )
-                drawLine(
-                    color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
-                    start = Offset(cutX, sc.y - sliceHalfH),
-                    end = Offset(cutX, sc.y + sliceHalfH),
-                    strokeWidth = 2.4f,
-                    pathEffect = dashed
-                )
+                // Symmetrical tilted left & right shaved side-plane lines running from forehead to jaw level
+                val cutOffsetX = trueR * 0.78f
+                val cutTopY = sc.y - trueR * 0.92f
+                val cutBottomY = sc.y + trueR * 1.28f
+                for (cutX in listOf(sc.x - cutOffsetX, sc.x + cutOffsetX)) {
+                    drawLine(
+                        color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.92f),
+                        start = Offset(cutX, cutTopY),
+                        end = Offset(cutX, cutBottomY),
+                        strokeWidth = strokeW(2, 3.0f),
+                        pathEffect = dashed,
+                        cap = StrokeCap.Round
+                    )
+                }
             }
         } else {
             val spc = toCanvas(loomis.sidePlaneCenter)
@@ -394,43 +421,47 @@ private fun DrawScope.drawLoomisOverlay(
             val sideTopLeft = Offset(spc.x - srx, spc.y - sry)
             val sideSize = Size(srx * 2f, sry * 2f)
 
-            drawOval(
-                color = colors.blueprint.copy(alpha = if (stage == 2) 0.16f else 0.06f),
-                topLeft = sideTopLeft,
-                size = sideSize
-            )
-            drawOval(
-                color = colors.blueprint.copy(alpha = strokeAlpha(2)),
-                topLeft = sideTopLeft,
-                size = sideSize,
-                style = Stroke(width = strokeW(2, 4f))
-            )
-            // Side-plane internal cross
-            drawLine(
-                color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
-                start = Offset(spc.x - srx, spc.y),
-                end = Offset(spc.x + srx, spc.y),
-                strokeWidth = 2.5f,
-                pathEffect = dashed
-            )
-            drawLine(
-                color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
-                start = Offset(spc.x, spc.y - sry),
-                end = Offset(spc.x, spc.y + sry),
-                strokeWidth = 2.5f,
-                pathEffect = dashed
-            )
+            withTransform({
+                rotate(degrees = analysis.tiltDegrees, pivot = spc)
+            }) {
+                drawOval(
+                    color = colors.blueprint.copy(alpha = (if (stage == 2) 0.16f else 0.06f) * dimMultiplier),
+                    topLeft = sideTopLeft,
+                    size = sideSize
+                )
+                drawOval(
+                    color = colors.blueprint.copy(alpha = strokeAlpha(2)),
+                    topLeft = sideTopLeft,
+                    size = sideSize,
+                    style = Stroke(width = strokeW(2, 4f))
+                )
+                // Side-plane internal cross
+                drawLine(
+                    color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
+                    start = Offset(spc.x - srx, spc.y),
+                    end = Offset(spc.x + srx, spc.y),
+                    strokeWidth = 2.5f,
+                    pathEffect = dashed
+                )
+                drawLine(
+                    color = colors.blueprint.copy(alpha = strokeAlpha(2) * 0.85f),
+                    start = Offset(spc.x, spc.y - sry),
+                    end = Offset(spc.x, spc.y + sry),
+                    strokeWidth = 2.5f,
+                    pathEffect = dashed
+                )
+            }
         }
 
         // Vertical central meridian axis
         drawSmoothCurve(
             points = loomis.centerAxisPoints.map(toCanvas),
             color = colors.sanguine.copy(alpha = strokeAlpha(2)),
-            strokeWidth = strokeW(2, 4.2f)
+            strokeWidth = strokeW(2, 4.0f)
         )
     }
 
-    // Stage 3: Horizontal Facial Thirds Lines
+    // Stage 3: Horizontal Facial Thirds Lines (strictly parallel & tilted to match eyes)
     if (showStage(3)) {
         val bands = listOf(
             loomis.hairlineLine to "الشعر",
@@ -445,18 +476,20 @@ private fun DrawScope.drawLoomisOverlay(
                 color = colors.gold.copy(alpha = strokeAlpha(3)),
                 start = p1,
                 end = p2,
-                strokeWidth = strokeW(3, 3.4f),
+                strokeWidth = strokeW(3, 3.2f),
                 pathEffect = if (stage == 3) null else dashed,
                 cap = StrokeCap.Round
             )
-            drawCanvasPillLabel(
-                text = shortLabel,
-                position = Offset(p2.x + 6f, p2.y),
-                bgColor = colors.graphite.copy(alpha = 0.82f),
-                textColor = colors.gold,
-                labelPaint = labelPaint,
-                bgPaint = badgeBgPaint
-            )
+            if (dimMultiplier > 0.5f) {
+                drawCanvasPillLabel(
+                    text = shortLabel,
+                    position = Offset(p2.x + 6f, p2.y),
+                    bgColor = colors.graphite.copy(alpha = 0.82f),
+                    textColor = colors.gold,
+                    labelPaint = labelPaint,
+                    bgPaint = badgeBgPaint
+                )
+            }
         }
     }
 
@@ -511,16 +544,16 @@ private fun DrawScope.drawReillyOverlay(
     fitRect: Rect,
     toCanvas: (NormalizedPoint) -> Offset,
     colors: AtelierOverlayColors,
-    stage: Int?
+    stage: Int?,
+    dimMultiplier: Float = 1f
 ) {
-    // Subtle cranial reference sphere
+    // Subtle cranial reference circle
     val sc = toCanvas(analysis.loomis.sphereCenter)
-    val rx = analysis.loomis.sphereRadiusX * fitRect.width
-    val ry = analysis.loomis.sphereRadiusY * fitRect.height
-    drawOval(
-        color = colors.gold.copy(alpha = 0.35f),
-        topLeft = Offset(sc.x - rx, sc.y - ry),
-        size = Size(rx * 2f, ry * 2f),
+    val r = ((analysis.loomis.sphereRadiusX * fitRect.width) + (analysis.loomis.sphereRadiusY * fitRect.height)) * 0.5f
+    drawCircle(
+        color = colors.gold.copy(alpha = 0.35f * dimMultiplier),
+        radius = r,
+        center = sc,
         style = Stroke(width = 2.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f))
     )
 
@@ -534,7 +567,7 @@ private fun DrawScope.drawReillyOverlay(
         }
         drawSmoothCurve(
             points = curve.points.map(toCanvas),
-            color = color.copy(alpha = if (isLatest) 1f else 0.88f),
+            color = color.copy(alpha = (if (isLatest) 1f else 0.88f) * dimMultiplier),
             strokeWidth = if (isLatest) 6f else if (curve.isPrimary) 4.2f else 3f
         )
     }
@@ -581,6 +614,7 @@ private fun DrawScope.drawGridProportionsOverlay(
     toCanvas: (NormalizedPoint) -> Offset,
     colors: AtelierOverlayColors,
     stage: Int?,
+    dimMultiplier: Float = 1f,
     labelPaint: Paint,
     badgeBgPaint: Paint
 ) {
@@ -593,28 +627,29 @@ private fun DrawScope.drawGridProportionsOverlay(
     val boxTop = toCanvas(headBounds.topLeft).y
     val boxBottom = toCanvas(headBounds.bottomLeft).y
     drawRect(
-        color = colors.blueprint.copy(alpha = 0.85f),
+        color = colors.blueprint.copy(alpha = 0.85f * dimMultiplier),
         topLeft = Offset(boxLeft, boxTop),
         size = Size((boxRight - boxLeft).coerceAtLeast(20f), (boxBottom - boxTop).coerceAtLeast(20f)),
         style = Stroke(width = 3f)
     )
 
-    // Top width & side height badges in cm
-    drawCanvasPillLabel(
-        text = String.format(Locale.US, "عرض %.1f سم", drawingScale.headWidthCm(headBounds)),
-        position = Offset((boxLeft + boxRight) * 0.5f - 54f, boxTop - 18f),
-        bgColor = colors.graphite.copy(alpha = 0.88f),
-        textColor = colors.blueprint,
-        labelPaint = labelPaint,
-        bgPaint = badgeBgPaint
-    )
+    if (dimMultiplier > 0.5f) {
+        drawCanvasPillLabel(
+            text = String.format(Locale.US, "عرض %.1f سم", drawingScale.headWidthCm(headBounds)),
+            position = Offset((boxLeft + boxRight) * 0.5f - 54f, boxTop - 18f),
+            bgColor = colors.graphite.copy(alpha = 0.88f),
+            textColor = colors.blueprint,
+            labelPaint = labelPaint,
+            bgPaint = badgeBgPaint
+        )
+    }
 
     // 5-Eye proportional vertical columns
     val colStep = (boxRight - boxLeft) / 5f
     for (i in 1..4) {
         val x = boxLeft + colStep * i
         drawLine(
-            color = colors.blueprint.copy(alpha = 0.45f),
+            color = colors.blueprint.copy(alpha = 0.45f * dimMultiplier),
             start = Offset(x, boxTop),
             end = Offset(x, boxBottom),
             strokeWidth = 1.8f,
@@ -636,7 +671,7 @@ private fun DrawScope.drawGridProportionsOverlay(
 
     listOf(hairlineY, browY, noseY, chinY).forEach { y ->
         drawLine(
-            color = colors.sanguine.copy(alpha = 0.85f),
+            color = colors.sanguine.copy(alpha = 0.85f * dimMultiplier),
             start = Offset(rulerX, y),
             end = Offset(boxRight + 10f, y),
             strokeWidth = 2.6f
@@ -644,28 +679,30 @@ private fun DrawScope.drawGridProportionsOverlay(
     }
 
     // Ruler spine with live cm labels
-    drawLine(colors.gold, Offset(rulerX, hairlineY), Offset(rulerX, chinY), strokeWidth = 4f)
-    val labels = listOf(
-        ((hairlineY + browY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(hairline, glabella)),
-        ((browY + noseY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(glabella, noseBase)),
-        ((noseY + chinY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(noseBase, chinTip))
-    )
-    for ((midY, cmText) in labels) {
-        drawCanvasPillLabel(
-            text = cmText,
-            position = Offset(rulerX + 4f, midY),
-            bgColor = colors.graphite.copy(alpha = 0.88f),
-            textColor = colors.gold,
-            labelPaint = labelPaint,
-            bgPaint = badgeBgPaint
+    drawLine(colors.gold.copy(alpha = dimMultiplier), Offset(rulerX, hairlineY), Offset(rulerX, chinY), strokeWidth = 4f)
+    if (dimMultiplier > 0.5f) {
+        val labels = listOf(
+            ((hairlineY + browY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(hairline, glabella)),
+            ((browY + noseY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(glabella, noseBase)),
+            ((noseY + chinY) * 0.5f) to String.format(Locale.US, "%.1f سم", drawingScale.distanceCm(noseBase, chinTip))
         )
+        for ((midY, cmText) in labels) {
+            drawCanvasPillLabel(
+                text = cmText,
+                position = Offset(rulerX + 4f, midY),
+                bgColor = colors.graphite.copy(alpha = 0.88f),
+                textColor = colors.gold,
+                labelPaint = labelPaint,
+                bgPaint = badgeBgPaint
+            )
+        }
     }
 
     // Vertical Sight-Size Plumb Lines (Pupils -> Mouth, Inner Eyes -> Nose Wings)
     if (stage == null || stage >= 4) {
         analysis.plumbLines.forEach { seg ->
             drawLine(
-                color = colors.gold.copy(alpha = 0.9f),
+                color = colors.gold.copy(alpha = 0.9f * dimMultiplier),
                 start = toCanvas(seg.start),
                 end = toCanvas(seg.end),
                 strokeWidth = 2.8f,
@@ -680,17 +717,17 @@ private fun DrawScope.drawSimplifiedShapesOverlay(
     fitRect: Rect,
     toCanvas: (NormalizedPoint) -> Offset,
     colors: AtelierOverlayColors,
-    stage: Int?
+    stage: Int?,
+    dimMultiplier: Float = 1f
 ) {
     val pts = analysis.landmarkMap
     // 1. Cranial sphere
     val sc = toCanvas(analysis.loomis.sphereCenter)
-    val rx = analysis.loomis.sphereRadiusX * fitRect.width
-    val ry = analysis.loomis.sphereRadiusY * fitRect.height
-    drawOval(
-        color = colors.sanguine.copy(alpha = 0.85f),
-        topLeft = Offset(sc.x - rx, sc.y - ry),
-        size = Size(rx * 2f, ry * 2f),
+    val r = ((analysis.loomis.sphereRadiusX * fitRect.width) + (analysis.loomis.sphereRadiusY * fitRect.height)) * 0.5f
+    drawCircle(
+        color = colors.sanguine.copy(alpha = 0.85f * dimMultiplier),
+        radius = r,
+        center = sc,
         style = Stroke(width = 4.2f)
     )
 
@@ -698,18 +735,18 @@ private fun DrawScope.drawSimplifiedShapesOverlay(
     if (stage == null || stage >= 3) {
         val jawPts = analysis.loomis.jawlinePoints.map(toCanvas)
         if (jawPts.size >= 3) {
-            drawSmoothCurve(jawPts, colors.graphite.copy(alpha = 0.9f), 4.5f)
+            drawSmoothCurve(jawPts, colors.graphite.copy(alpha = 0.9f * dimMultiplier), 4.5f)
         }
     }
 
     // 3. Almond Eyes + Brow Bars
     if (stage == null || stage >= 5) {
-        drawEyesAndBrowsConstruction(analysis, toCanvas, colors.blueprint, 4f)
+        drawEyesAndBrowsConstruction(analysis, toCanvas, colors.blueprint.copy(alpha = dimMultiplier), 4f)
     }
 
     // 4. Trapezoid Nose Prism & Simplified Bow Lips
     if (stage == null || stage >= 6) {
-        drawNoseAndMouthConstruction(analysis, toCanvas, colors.sanguine, 4f)
+        drawNoseAndMouthConstruction(analysis, toCanvas, colors.sanguine.copy(alpha = dimMultiplier), 4f)
     }
 
     // 5. Center balance line
@@ -717,7 +754,7 @@ private fun DrawScope.drawSimplifiedShapesOverlay(
     val chin = pts["chinTip"]
     if (glabella != null && chin != null) {
         drawLine(
-            color = colors.gold.copy(alpha = 0.7f),
+            color = colors.gold.copy(alpha = 0.7f * dimMultiplier),
             start = toCanvas(glabella),
             end = toCanvas(chin),
             strokeWidth = 2.5f,
@@ -808,73 +845,107 @@ private fun DrawScope.drawLandmarkNodes(
     drawingScale: DrawingScaleMetrics,
     toCanvas: (NormalizedPoint) -> Offset,
     selectedLandmarkId: String?,
+    isFocusedLandmark: Boolean,
     showAllCoords: Boolean,
     stage: Int?,
+    dimOtherLandmarks: Boolean,
     colors: AtelierOverlayColors,
     labelPaint: Paint,
     badgeBgPaint: Paint
 ) {
     val keyIdsForGrid = setOf("glabella", "leftEyeCenter", "rightEyeCenter", "noseTip", "upperLipCenter", "chinTip")
     val dashed = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+    val otherAlpha = if (dimOtherLandmarks) 0.18f else 0.9f
 
-    // If a landmark is selected, draw the head bounding box + direct rulers from top-of-head and sides
+    // If a landmark is selected, draw the head bounding box + soft highlight shading + direct rulers
     val selectedLm = analysis.landmarks.firstOrNull { it.id == selectedLandmarkId }
     if (selectedLm != null && stage == null) {
         val boxTL = toCanvas(headBounds.topLeft)
         val boxBR = toCanvas(headBounds.bottomRight)
+        val pos = toCanvas(selectedLm.point)
+
+        // Subtle head bounds frame
         drawRect(
-            color = colors.blueprint.copy(alpha = 0.55f),
+            color = colors.blueprint.copy(alpha = if (isFocusedLandmark) 0.85f else 0.55f),
             topLeft = boxTL,
             size = Size((boxBR.x - boxTL.x).coerceAtLeast(16f), (boxBR.y - boxTL.y).coerceAtLeast(16f)),
-            style = Stroke(width = 2.2f, pathEffect = dashed)
+            style = Stroke(width = if (isFocusedLandmark) 3f else 2.2f, pathEffect = dashed)
         )
-        val pos = toCanvas(selectedLm.point)
+
+        // Soft translucent spotlight shading showing the exact region from top-of-head & left side to the landmark!
+        if (isFocusedLandmark) {
+            val shadeW = (pos.x - boxTL.x).coerceAtLeast(2f)
+            val shadeH = (pos.y - boxTL.y).coerceAtLeast(2f)
+            drawRect(
+                color = colors.gold.copy(alpha = 0.16f),
+                topLeft = boxTL,
+                size = Size(shadeW, shadeH)
+            )
+        }
+
         // Vertical ruler from top of head down to landmark
         val topAnchor = Offset(pos.x, boxTL.y)
-        drawLine(colors.graphite.copy(alpha = 0.8f), topAnchor, pos, strokeWidth = 5.5f)
-        drawLine(colors.gold, topAnchor, pos, strokeWidth = 3f)
-        drawLine(colors.gold, Offset(pos.x - 10f, boxTL.y), Offset(pos.x + 10f, boxTL.y), strokeWidth = 3f)
+        drawLine(colors.gold.copy(alpha = 0.25f), topAnchor, pos, strokeWidth = if (isFocusedLandmark) 16f else 8f, cap = StrokeCap.Round)
+        drawLine(colors.graphite.copy(alpha = 0.9f), topAnchor, pos, strokeWidth = 6.5f)
+        drawLine(colors.gold, topAnchor, pos, strokeWidth = 3.8f)
+        drawLine(colors.gold, Offset(pos.x - 12f, boxTL.y), Offset(pos.x + 12f, boxTL.y), strokeWidth = 3.4f)
         val fromTopCm = drawingScale.fromHeadTopCm(selectedLm.point, headBounds)
         if (fromTopCm >= 0.2f) {
             drawCanvasPillLabel(
                 text = String.format(Locale.US, "↓ %.1f سم", fromTopCm),
-                position = Offset(pos.x + 10f, (boxTL.y + pos.y) * 0.5f),
-                bgColor = colors.graphite.copy(alpha = 0.90f),
+                position = Offset(pos.x + 12f, (boxTL.y + pos.y) * 0.5f),
+                bgColor = colors.graphite.copy(alpha = 0.95f),
                 textColor = colors.gold,
                 labelPaint = labelPaint,
                 bgPaint = badgeBgPaint
             )
         }
+
         // Horizontal ruler from left side of head to landmark
         val leftAnchor = Offset(boxTL.x, pos.y)
-        drawLine(colors.graphite.copy(alpha = 0.8f), leftAnchor, pos, strokeWidth = 5.5f)
-        drawLine(colors.blueprint, leftAnchor, pos, strokeWidth = 3f)
-        drawLine(colors.blueprint, Offset(boxTL.x, pos.y - 10f), Offset(boxTL.x, pos.y + 10f), strokeWidth = 3f)
+        drawLine(colors.blueprint.copy(alpha = 0.25f), leftAnchor, pos, strokeWidth = if (isFocusedLandmark) 16f else 8f, cap = StrokeCap.Round)
+        drawLine(colors.graphite.copy(alpha = 0.9f), leftAnchor, pos, strokeWidth = 6.5f)
+        drawLine(colors.blueprint, leftAnchor, pos, strokeWidth = 3.8f)
+        drawLine(colors.blueprint, Offset(boxTL.x, pos.y - 12f), Offset(boxTL.x, pos.y + 12f), strokeWidth = 3.4f)
         val fromLeftCm = drawingScale.fromHeadLeftCm(selectedLm.point, headBounds)
         if (fromLeftCm >= 0.2f) {
             drawCanvasPillLabel(
                 text = String.format(Locale.US, "← %.1f سم", fromLeftCm),
-                position = Offset((boxTL.x + pos.x) * 0.5f - 36f, pos.y - 26f),
-                bgColor = colors.graphite.copy(alpha = 0.90f),
+                position = Offset((boxTL.x + pos.x) * 0.5f - 38f, pos.y - 30f),
+                bgColor = colors.graphite.copy(alpha = 0.95f),
                 textColor = colors.blueprint,
                 labelPaint = labelPaint,
                 bgPaint = badgeBgPaint
             )
         }
+
         // Dashed horizontal guide to right side edge
         val rightAnchor = Offset(boxBR.x, pos.y)
-        drawLine(colors.blueprint.copy(alpha = 0.7f), pos, rightAnchor, strokeWidth = 2.2f, pathEffect = dashed)
+        drawLine(colors.blueprint.copy(alpha = 0.8f), pos, rightAnchor, strokeWidth = 2.6f, pathEffect = dashed)
     }
 
     analysis.landmarks.forEach { lm ->
         val pos = toCanvas(lm.point)
         val isSelected = lm.id == selectedLandmarkId
-        val pinRadius = if (isSelected) 11f else 5.5f
+        val pinRadius = if (isSelected) 12f else 5.5f
 
         if (isSelected) {
+            if (isFocusedLandmark) {
+                drawCircle(
+                    color = colors.gold.copy(alpha = 0.22f),
+                    radius = 44f,
+                    center = pos
+                )
+                drawCircle(
+                    color = colors.gold.copy(alpha = 0.75f),
+                    radius = 30f,
+                    center = pos,
+                    style = Stroke(width = 3f)
+                )
+            }
             drawCircle(
-                color = colors.gold.copy(alpha = 0.30f),
-                radius = 24f,
+                color = colors.gold.copy(alpha = 0.35f),
+                radius = 22f,
                 center = pos
             )
             drawCircle(
@@ -890,12 +961,12 @@ private fun DrawScope.drawLandmarkNodes(
             )
         } else if (stage == null || stage >= 5 || lm.id in setOf("topOfHead", "hairlineCenter", "glabella", "noseBaseCenter", "chinTip")) {
             drawCircle(
-                color = Color.White.copy(alpha = 0.9f),
+                color = Color.White.copy(alpha = otherAlpha),
                 radius = pinRadius,
                 center = pos
             )
             drawCircle(
-                color = colors.sanguine,
+                color = colors.sanguine.copy(alpha = otherAlpha),
                 radius = pinRadius,
                 center = pos,
                 style = Stroke(width = 2.4f)
@@ -930,37 +1001,34 @@ private fun DrawScope.drawHighlightedMeasurementOverlay(
         val boxW = (br.x - tl.x).coerceAtLeast(20f)
         val boxH = (br.y - tl.y).coerceAtLeast(20f)
         drawRect(
-            color = colors.gold.copy(alpha = 0.09f),
+            color = colors.gold.copy(alpha = 0.14f),
             topLeft = tl,
             size = Size(boxW, boxH)
         )
         drawRect(
-            color = colors.graphite.copy(alpha = 0.85f),
+            color = colors.graphite.copy(alpha = 0.9f),
             topLeft = tl,
             size = Size(boxW, boxH),
-            style = Stroke(width = 7f)
+            style = Stroke(width = 8f)
         )
         drawRect(
             color = colors.gold,
             topLeft = tl,
             size = Size(boxW, boxH),
-            style = Stroke(width = 3.6f)
+            style = Stroke(width = 4.2f)
         )
     }
 
     // 2. Optional highlighted Loomis circle
     if (measurement.circleCenter != null && measurement.circleRadiusX != null && measurement.circleRadiusY != null) {
         val sc = toCanvas(measurement.circleCenter)
-        val rx = measurement.circleRadiusX * fitRect.width
-        val ry = measurement.circleRadiusY * fitRect.height
-        val topLeft = Offset(sc.x - rx, sc.y - ry)
-        val ovalSize = Size(rx * 2f, ry * 2f)
-        drawOval(color = colors.gold.copy(alpha = 0.12f), topLeft = topLeft, size = ovalSize)
-        drawOval(color = colors.graphite.copy(alpha = 0.85f), topLeft = topLeft, size = ovalSize, style = Stroke(width = 8f))
-        drawOval(color = colors.gold, topLeft = topLeft, size = ovalSize, style = Stroke(width = 4.5f))
+        val r = ((measurement.circleRadiusX * fitRect.width) + (measurement.circleRadiusY * fitRect.height)) * 0.5f
+        drawCircle(color = colors.gold.copy(alpha = 0.16f), radius = r, center = sc)
+        drawCircle(color = colors.graphite.copy(alpha = 0.9f), radius = r, center = sc, style = Stroke(width = 9f))
+        drawCircle(color = colors.gold, radius = r, center = sc, style = Stroke(width = 5f))
     }
 
-    // 3. Dimension ruler segments with perpendicular caliper end-ticks and bold cm badges
+    // 3. Soft translucent highlight band + glowing caliper dimension rulers with bold cm badges
     measurement.segments.forEachIndexed { idx, seg ->
         val p1 = toCanvas(seg.start)
         val p2 = toCanvas(seg.end)
@@ -970,20 +1038,24 @@ private fun DrawScope.drawHighlightedMeasurementOverlay(
         val len = hypot(dx, dy).coerceAtLeast(1f)
         val nx = -dy / len
         val ny = dx / len
-        val tickHalf = 14f
+        val tickHalf = 16f
+
+        // Soft glowing translucent spotlight tint behind the measured feature
+        drawLine(mainColor.copy(alpha = 0.24f), p1, p2, strokeWidth = 34f, cap = StrokeCap.Round)
 
         // High-contrast dark backing + bright colored ruler line
-        drawLine(colors.graphite.copy(alpha = 0.9f), p1, p2, strokeWidth = 8.5f, cap = StrokeCap.Round)
-        drawLine(mainColor, p1, p2, strokeWidth = 4.6f, cap = StrokeCap.Round)
+        drawLine(colors.graphite.copy(alpha = 0.95f), p1, p2, strokeWidth = 9.5f, cap = StrokeCap.Round)
+        drawLine(mainColor, p1, p2, strokeWidth = 5.2f, cap = StrokeCap.Round)
 
-        // Perpendicular caliper end ticks at start & end
+        // Perpendicular caliper end ticks + glowing halos at start & end
         for (pt in listOf(p1, p2)) {
             val t1 = Offset(pt.x - nx * tickHalf, pt.y - ny * tickHalf)
             val t2 = Offset(pt.x + nx * tickHalf, pt.y + ny * tickHalf)
-            drawLine(colors.graphite.copy(alpha = 0.9f), t1, t2, strokeWidth = 7f, cap = StrokeCap.Round)
-            drawLine(mainColor, t1, t2, strokeWidth = 3.8f, cap = StrokeCap.Round)
-            drawCircle(color = colors.graphite, radius = 8f, center = pt)
-            drawCircle(color = mainColor, radius = 5f, center = pt)
+            drawLine(colors.graphite.copy(alpha = 0.95f), t1, t2, strokeWidth = 7.5f, cap = StrokeCap.Round)
+            drawLine(mainColor, t1, t2, strokeWidth = 4.2f, cap = StrokeCap.Round)
+            drawCircle(color = mainColor.copy(alpha = 0.28f), radius = 15f, center = pt)
+            drawCircle(color = colors.graphite, radius = 8.5f, center = pt)
+            drawCircle(color = mainColor, radius = 5.5f, center = pt)
         }
 
         // Pill badge centered along the segment (slightly staggered if multiple segments)
@@ -992,14 +1064,14 @@ private fun DrawScope.drawHighlightedMeasurementOverlay(
             val offsetSign = if (idx % 2 == 0) -1f else 1f
             val isMostlyVertical = abs(dy) > abs(dx)
             val pillPos = if (isMostlyVertical) {
-                Offset(mid.x + 14f * offsetSign, mid.y)
+                Offset(mid.x + 16f * offsetSign, mid.y)
             } else {
-                Offset(mid.x - 44f, mid.y + 26f * offsetSign)
+                Offset(mid.x - 48f, mid.y + 30f * offsetSign)
             }
             drawCanvasPillLabel(
                 text = seg.labelAr,
                 position = pillPos,
-                bgColor = colors.graphite.copy(alpha = 0.95f),
+                bgColor = colors.graphite.copy(alpha = 0.96f),
                 textColor = mainColor,
                 labelPaint = labelPaint,
                 bgPaint = badgeBgPaint

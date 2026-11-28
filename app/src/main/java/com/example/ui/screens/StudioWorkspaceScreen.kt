@@ -130,6 +130,8 @@ fun StudioWorkspaceScreen(
     onOpenEngineSettings: () -> Unit,
     onSelectPaperScalePreset: (PaperScalePreset) -> Unit,
     onCustomHeadHeightChange: (Float) -> Unit,
+    onInspectLandmarkOnCanvas: (String) -> Unit,
+    onClearLandmarkFocus: () -> Unit,
     onInspectMeasurementOnCanvas: (HighlightedMeasurement) -> Unit,
     onClearHighlightedMeasurement: () -> Unit
 ) {
@@ -329,6 +331,7 @@ fun StudioWorkspaceScreen(
                                 onToggleLandmarks = onToggleLandmarks,
                                 onToggleCoordinateBadges = onToggleCoordinateBadges,
                                 onSelectLandmark = onSelectLandmark,
+                                onClearLandmarkFocus = onClearLandmarkFocus,
                                 onClearHighlightedMeasurement = onClearHighlightedMeasurement,
                                 onTogglePracticeMode = onTogglePracticeMode,
                                 onTogglePencilColor = onTogglePencilColor,
@@ -361,10 +364,7 @@ fun StudioWorkspaceScreen(
                                 customHeadHeightCm = uiState.customHeadHeightCm,
                                 onSelectPaperScalePreset = onSelectPaperScalePreset,
                                 onCustomHeadHeightChange = onCustomHeadHeightChange,
-                                onInspectLandmarkOnCanvas = { landmarkId ->
-                                    onSelectLandmark(landmarkId)
-                                    onSelectTab(StudioTab.CANVAS)
-                                },
+                                onInspectLandmarkOnCanvas = onInspectLandmarkOnCanvas,
                                 onInspectMeasurementOnCanvas = onInspectMeasurementOnCanvas,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -398,6 +398,7 @@ private fun CanvasStudioContent(
     onToggleLandmarks: () -> Unit,
     onToggleCoordinateBadges: () -> Unit,
     onSelectLandmark: (String?) -> Unit,
+    onClearLandmarkFocus: () -> Unit,
     onClearHighlightedMeasurement: () -> Unit,
     onTogglePracticeMode: () -> Unit,
     onTogglePencilColor: () -> Unit,
@@ -451,6 +452,7 @@ private fun CanvasStudioContent(
                         onStrokeFinished = onStrokeFinished,
                         drawingScale = drawingScale,
                         highlightedMeasurement = highlighted,
+                        isFocusHighlightActive = uiState.isLandmarkFocusActive,
                         modifier = Modifier
                             .weight(1.25f)
                             .fillMaxHeight()
@@ -474,7 +476,9 @@ private fun CanvasStudioContent(
                         SelectedLandmarkInspectorCard(
                             landmark = selectedLandmark,
                             drawingScale = drawingScale,
-                            headBounds = headBounds
+                            headBounds = headBounds,
+                            isFocusActive = uiState.isLandmarkFocusActive,
+                            onClearFocus = onClearLandmarkFocus
                         )
                     }
                     DraftingControlDeck(
@@ -534,6 +538,7 @@ private fun CanvasStudioContent(
                             onStrokeFinished = onStrokeFinished,
                             drawingScale = drawingScale,
                             highlightedMeasurement = highlighted,
+                            isFocusHighlightActive = uiState.isLandmarkFocusActive,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -549,8 +554,12 @@ private fun CanvasStudioContent(
                         } else if (selectedLandmark != null && uiState.showLandmarks) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                border = BorderStroke(
+                                    width = if (uiState.isLandmarkFocusActive) 1.5.dp else 1.dp,
+                                    color = if (uiState.isLandmarkFocusActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                                ),
                                 tonalElevation = 4.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -558,7 +567,12 @@ private fun CanvasStudioContent(
                                     .fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(
+                                        start = 12.dp,
+                                        end = if (uiState.isLandmarkFocusActive) 4.dp else 12.dp,
+                                        top = 8.dp,
+                                        bottom = 8.dp
+                                    ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -569,11 +583,33 @@ private fun CanvasStudioContent(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = selectedLandmark.nameAr,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = selectedLandmark.nameAr,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (uiState.isLandmarkFocusActive) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = "مُميَّز",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = drawingScale.toHeadVerticalLabelAr(selectedLandmark.point, headBounds),
                                             style = MaterialTheme.typography.labelSmall,
@@ -590,6 +626,18 @@ private fun CanvasStudioContent(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (uiState.isLandmarkFocusActive) {
+                                        IconButton(
+                                            onClick = onClearLandmarkFocus,
+                                            modifier = Modifier.testTag("clear_landmark_focus_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "إظهار جميع الخطوط",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1016,12 +1064,18 @@ private fun HighlightedMeasurementBanner(
 private fun SelectedLandmarkInspectorCard(
     landmark: com.example.model.LandmarkPoint?,
     drawingScale: DrawingScaleMetrics,
-    headBounds: HeadBounds
+    headBounds: HeadBounds,
+    isFocusActive: Boolean = false,
+    onClearFocus: () -> Unit = {}
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        border = BorderStroke(
+            width = if (isFocusActive) 1.5.dp else 1.dp,
+            color = if (isFocusActive) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1029,11 +1083,32 @@ private fun SelectedLandmarkInspectorCard(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (landmark != null) {
-                Text(
-                    text = landmark.nameAr,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = landmark.nameAr,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isFocusActive) {
+                        IconButton(
+                            onClick = onClearFocus,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("clear_landmark_focus_wide_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "إظهار جميع الخطوط",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = drawingScale.toHeadVerticalLabelAr(landmark.point, headBounds),
                     style = MaterialTheme.typography.labelMedium,

@@ -113,13 +113,21 @@ class PortraitAnalysisRepository(
         )
     }
 
-    private fun createFirebaseModel() = Firebase.ai.generativeModel(
-        modelName = "gemini-3.8-flash",
+    private fun createFirebaseModel(modelName: String) = Firebase.ai.generativeModel(
+        modelName = sanitizeGeminiModelName(modelName),
         generationConfig = generationConfig {
             responseMimeType = "application/json"
             responseSchema = analysisSchema
             temperature = 0.2f
         }
+    )
+
+    suspend fun testPersonalGeminiModel(
+        apiKey: String,
+        modelName: String
+    ): Result<String> = directGeminiAnalyzer.testModelConnection(
+        apiKey = apiKey,
+        modelName = modelName
     )
 
     private fun buildAnalysisPrompt(aspectRatio: Float): String = """
@@ -155,6 +163,7 @@ class PortraitAnalysisRepository(
         val aspectRatio = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
         val appContext = context.applicationContext
 
+        val modelName = config.effectiveGeminiModel
         return when (config.mode) {
             AnalysisEngineMode.ON_DEVICE_MLKIT -> {
                 val result = onDeviceAnalyzer.analyze(bitmap)
@@ -165,18 +174,18 @@ class PortraitAnalysisRepository(
             }
 
             AnalysisEngineMode.FIREBASE_AI -> {
-                val result = analyzeViaFirebaseAi(bitmap, aspectRatio)
+                val result = analyzeViaFirebaseAi(bitmap, aspectRatio, modelName)
                 AnalysisOutcome(
                     result = result,
-                    engineBadgeAr = "Firebase AI Logic"
+                    engineBadgeAr = "Firebase ($modelName)"
                 )
             }
 
             AnalysisEngineMode.PERSONAL_GEMINI_API -> {
-                val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey)
+                val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey, modelName)
                 AnalysisOutcome(
                     result = result,
-                    engineBadgeAr = "Gemini API الشخصي"
+                    engineBadgeAr = "Gemini ($modelName)"
                 )
             }
 
@@ -184,10 +193,10 @@ class PortraitAnalysisRepository(
                 // 1. If user saved a personal Gemini API key, try direct Gemini first
                 if (config.personalApiKey.isNotBlank()) {
                     try {
-                        val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey)
+                        val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey, modelName)
                         return AnalysisOutcome(
                             result = result,
-                            engineBadgeAr = "Gemini API الشخصي"
+                            engineBadgeAr = "Gemini ($modelName)"
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -197,7 +206,7 @@ class PortraitAnalysisRepository(
                         return AnalysisOutcome(
                             result = localResult,
                             engineBadgeAr = "محرك محلي ML Kit",
-                            fallbackNoticeAr = "تعذر الاتصال بمفتاح Gemini الشخصي، فتم التحليل تلقائياً عبر ML Kit المحلي."
+                            fallbackNoticeAr = "تعذر الاتصال بالموديل ($modelName)، فتم التحليل تلقائياً عبر ML Kit المحلي."
                         )
                     }
                 }
@@ -205,10 +214,10 @@ class PortraitAnalysisRepository(
                 // 2. If FirebaseApp is initialized, try Firebase AI Logic first
                 if (isFirebaseReady(appContext)) {
                     try {
-                        val result = analyzeViaFirebaseAi(bitmap, aspectRatio)
+                        val result = analyzeViaFirebaseAi(bitmap, aspectRatio, modelName)
                         return AnalysisOutcome(
                             result = result,
-                            engineBadgeAr = "Firebase AI Logic"
+                            engineBadgeAr = "Firebase ($modelName)"
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -218,7 +227,7 @@ class PortraitAnalysisRepository(
                         return AnalysisOutcome(
                             result = localResult,
                             engineBadgeAr = "محرك محلي ML Kit",
-                            fallbackNoticeAr = "تعذر الاتصال السحابي بـ Firebase، فتم التحليل فورياً عبر محرك ML Kit المحلي."
+                            fallbackNoticeAr = "تعذر الاتصال السحابي بـ Firebase ($modelName)، فتم التحليل فورياً عبر محرك ML Kit المحلي."
                         )
                     }
                 }
@@ -235,36 +244,47 @@ class PortraitAnalysisRepository(
 
     private suspend fun analyzeViaFirebaseAi(
         bitmap: Bitmap,
-        aspectRatio: Float
+        aspectRatio: Float,
+        modelName: String
     ): PortraitAnalysisResult {
         val prompt = buildAnalysisPrompt(aspectRatio)
-        val response = createFirebaseModel().generateContent(
+        val response = createFirebaseModel(modelName).generateContent(
             content {
                 image(bitmap)
                 text(prompt)
             }
         )
         val jsonText = response.text?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("لم يُرجع نموذج التحليل استجابة صالحة. يرجى المحاولة مجدداً.")
+            ?: throw IllegalStateException("لم يُرجع نموذج التحليل ($modelName) استجابة صالحة. يرجى المحاولة مجدداً.")
         return parseResponse(jsonText, aspectRatio)
     }
 
     private suspend fun analyzeViaPersonalGeminiKey(
         bitmap: Bitmap,
         aspectRatio: Float,
-        apiKey: String
+        apiKey: String,
+        modelName: String
     ): PortraitAnalysisResult {
         val prompt = buildAnalysisPrompt(aspectRatio)
         val jsonText = directGeminiAnalyzer.requestAnalysisJson(
             bitmap = bitmap,
             prompt = prompt,
-            apiKey = apiKey
+            apiKey = apiKey,
+            modelName = modelName
         )
         return parseResponse(jsonText, aspectRatio)
     }
 
     private fun parseResponse(jsonText: String, imageAspectRatio: Float): PortraitAnalysisResult {
-        val root = JSONObject(jsonText)
+        val trimmed = jsonText.trim()
+        val cleanJson = if (trimmed.startsWith("```")) {
+            val firstNewline = trimmed.indexOf('\n')
+            val withoutOpen = if (firstNewline >= 0) trimmed.substring(firstNewline + 1) else trimmed.removePrefix("```json").removePrefix("```")
+            withoutOpen.trim().removeSuffix("```").trim()
+        } else {
+            trimmed
+        }
+        val root = JSONObject(cleanJson)
         val faceDetected = root.optBoolean("faceDetected", true)
         if (!faceDetected) {
             throw IllegalArgumentException("لم يتم التعرف على وجه واضح في هذه الصورة. يرجى اختيار صورة بورتريه بملامح واضحة.")

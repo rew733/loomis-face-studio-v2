@@ -29,16 +29,136 @@ class DirectGeminiAnalyzer {
     suspend fun requestAnalysisJson(
         bitmap: Bitmap,
         prompt: String,
-        apiKey: String
+        apiKey: String,
+        modelName: String = DEFAULT_GEMINI_MODEL
     ): String = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         require(cleanKey.isNotEmpty()) {
-            "يرجى إدخال مفتاح Gemini API الشخصي في إعدادات محرك التحليل أولاً."
+            "يرجى إدخال مفتاح Gemini API الشخصي في إعدادات موديل Gemini أولاً."
         }
+        val cleanModel = sanitizeGeminiModelName(modelName)
 
         val imageStream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 85, imageStream)
         val base64Image = Base64.encodeToString(imageStream.toByteArray(), Base64.NO_WRAP)
+
+        // Attempt 1: strict responseSchema JSON mode
+        val firstAttempt = executeGenerateContent(
+            base64Image = base64Image,
+            prompt = prompt,
+            apiKey = cleanKey,
+            modelName = cleanModel,
+            includeResponseSchema = true
+        )
+        if (firstAttempt.isSuccess) {
+            return@withContext stripMarkdownJsonFences(firstAttempt.bodyOrText)
+        }
+
+        // Some custom/preview Gemini models reject large nested responseSchema with HTTP 400.
+        // Retry once with responseMimeType = "application/json" and explicit JSON key instructions.
+        if (firstAttempt.httpCode == 400) {
+            val fallbackPrompt = buildString {
+                append(prompt)
+                append("\n\nCRITICAL OUTPUT FORMAT:\n")
+                append("Return ONLY a valid raw JSON object (no markdown fences, no commentary) containing keys: ")
+                append("faceDetected, poseLabelAr, faceShapeAr, lightingDirectionAr, simplificationSummaryAr, ")
+                append("yawDegrees, pitchDegrees, tiltDegrees, visibleSide ('left'|'right'|'both'), ")
+                append("sphereCenter {x,y}, sphereRadiusX, sphereRadiusY, sidePlaneCenter {x,y}, sidePlaneRadiusX, sidePlaneRadiusY, ")
+                append("landmarks {topOfHead, hairlineCenter, glabella, leftBrowInner, leftBrowArch, leftBrowOuter, ")
+                append("rightBrowInner, rightBrowArch, rightBrowOuter, leftEyeOuter, leftEyeCenter, leftEyeInner, ")
+                append("rightEyeInner, rightEyeCenter, rightEyeOuter, noseBridge, noseTip, noseBaseCenter, ")
+                append("noseLeftWing, noseRightWing, mouthLeftCorner, mouthRightCorner, upperLipCenter, lowerLipCenter, ")
+                append("chinTip, leftCheekbone, rightCheekbone, leftJawCorner, rightJawCorner, earTop, earBottom}, ")
+                append("drawingSteps [{stepNumber, titleAr, instructionAr, keyTipAr}].")
+            }
+            val secondAttempt = executeGenerateContent(
+                base64Image = base64Image,
+                prompt = fallbackPrompt,
+                apiKey = cleanKey,
+                modelName = cleanModel,
+                includeResponseSchema = false
+            )
+            if (secondAttempt.isSuccess) {
+                return@withContext stripMarkdownJsonFences(secondAttempt.bodyOrText)
+            }
+            throw IllegalStateException(buildFriendlyErrorMessage(secondAttempt.httpCode, cleanModel, secondAttempt.errorMessage))
+        }
+
+        throw IllegalStateException(buildFriendlyErrorMessage(firstAttempt.httpCode, cleanModel, firstAttempt.errorMessage))
+    }
+
+    suspend fun testModelConnection(
+        apiKey: String,
+        modelName: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val cleanModel = sanitizeGeminiModelName(modelName)
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("أدخل مفتاح Gemini API الشخصي أولاً لاختبار الاتصال بالموديل ($cleanModel).")
+            )
+        }
+
+        val payload = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", "Reply with only: OK"))
+                    )
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().put("maxOutputTokens", 16)
+            )
+        }
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", cleanKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        runCatching {
+            client.newCall(request).execute().use { response ->
+                val bodyText = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val apiMsg = extractApiError(bodyText)
+                    throw IllegalStateException(buildFriendlyErrorMessage(response.code, cleanModel, apiMsg))
+                }
+                val text = extractCandidateText(bodyText)
+                if (text.isBlank()) {
+                    throw IllegalStateException("الموديل ($cleanModel) استجاب ولكن بدون نص. جرّب موديلاً آخر.")
+                }
+                "تم الاتصال بنجاح بالموديل: $cleanModel"
+            }
+        }
+    }
+
+    private data class GenerateAttempt(
+        val isSuccess: Boolean,
+        val httpCode: Int,
+        val bodyOrText: String,
+        val errorMessage: String
+    )
+
+    private fun executeGenerateContent(
+        base64Image: String,
+        prompt: String,
+        apiKey: String,
+        modelName: String,
+        includeResponseSchema: Boolean
+    ): GenerateAttempt {
+        val generationConfig = JSONObject()
+            .put("responseMimeType", "application/json")
+            .put("temperature", 0.2)
+        if (includeResponseSchema) {
+            generationConfig.put("responseSchema", buildJsonResponseSchema())
+        }
 
         val requestPayload = JSONObject().apply {
             put(
@@ -59,48 +179,82 @@ class DirectGeminiAnalyzer {
                     )
                 )
             )
-            put(
-                "generationConfig",
-                JSONObject()
-                    .put("responseMimeType", "application/json")
-                    .put("responseSchema", buildJsonResponseSchema())
-                    .put("temperature", 0.2)
-            )
+            put("generationConfig", generationConfig)
         }
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
         val request = Request.Builder()
             .url(url)
-            .addHeader("x-goog-api-key", cleanKey)
+            .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
             .post(requestPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        client.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             val bodyText = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val apiErrorMessage = runCatching {
-                    JSONObject(bodyText).optJSONObject("error")?.optString("message")
-                }.getOrNull().orEmpty()
-
-                val friendlyMsg = when (response.code) {
-                    400, 401, 403 -> "مفتاح Gemini API غير صالح أو مرفوض (${response.code}). تحقق من المفتاح في الإعدادات."
-                    429 -> "تم تجاوز حد الطلبات لمفتاح Gemini API (429). انتظر قليلاً أو استخدم التحليل المحلي ML Kit."
-                    else -> "تعذر الاتصال بخدمة Gemini (${response.code})${if (apiErrorMessage.isNotBlank()) ": $apiErrorMessage" else ""}"
+                GenerateAttempt(
+                    isSuccess = false,
+                    httpCode = response.code,
+                    bodyOrText = "",
+                    errorMessage = extractApiError(bodyText)
+                )
+            } else {
+                val text = extractCandidateText(bodyText)
+                if (text.isBlank()) {
+                    GenerateAttempt(
+                        isSuccess = false,
+                        httpCode = 500,
+                        bodyOrText = "",
+                        errorMessage = "لم يُرجع الموديل ($modelName) استجابة JSON صالحة."
+                    )
+                } else {
+                    GenerateAttempt(
+                        isSuccess = true,
+                        httpCode = response.code,
+                        bodyOrText = text,
+                        errorMessage = ""
+                    )
                 }
-                throw IllegalStateException(friendlyMsg)
             }
-
-            val root = JSONObject(bodyText)
-            val candidates = root.optJSONArray("candidates")
-            val firstCandidate = candidates?.optJSONObject(0)
-            val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
-            val text = parts?.optJSONObject(0)?.optString("text").orEmpty()
-            if (text.isBlank()) {
-                throw IllegalStateException("لم يُرجع Gemini استجابة JSON صالحة. يرجى المحاولة مرة أخرى.")
-            }
-            text
         }
+    }
+
+    private fun extractCandidateText(bodyText: String): String = runCatching {
+        val root = JSONObject(bodyText)
+        val candidates = root.optJSONArray("candidates")
+        val firstCandidate = candidates?.optJSONObject(0)
+        val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
+        if (parts == null) return@runCatching ""
+        buildString {
+            for (i in 0 until parts.length()) {
+                val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (partText.isNotBlank()) append(partText)
+            }
+        }
+    }.getOrDefault("")
+
+    private fun extractApiError(bodyText: String): String = runCatching {
+        JSONObject(bodyText).optJSONObject("error")?.optString("message").orEmpty()
+    }.getOrDefault("")
+
+    private fun buildFriendlyErrorMessage(httpCode: Int, modelName: String, apiErrorMessage: String): String {
+        val detailSuffix = if (apiErrorMessage.isNotBlank()) "\n($apiErrorMessage)" else ""
+        return when (httpCode) {
+            404 -> "الموديل ($modelName) غير موجود أو غير مدعوم. افتح تبويب «موديل Gemini» واختر موديلاً متاحاً مثل gemini-2.5-flash.$detailSuffix"
+            401, 403 -> "مفتاح Gemini API غير صالح أو مرفوض ($httpCode). تحقق من المفتاح في تبويب «موديل Gemini».$detailSuffix"
+            400 -> "طلب غير مقبول من الموديل ($modelName) (400). تحقق من اسم الموديل والمفتاح.$detailSuffix"
+            429 -> "تم تجاوز حد الطلبات لمفتاح Gemini API (429). انتظر قليلاً أو استخدم التحليل المحلي ML Kit.$detailSuffix"
+            else -> "تعذر الاتصال بالموديل ($modelName) ($httpCode).$detailSuffix"
+        }
+    }
+
+    private fun stripMarkdownJsonFences(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        val withoutOpen = if (firstNewline >= 0) trimmed.substring(firstNewline + 1) else trimmed.removePrefix("```json").removePrefix("```")
+        return withoutOpen.trim().removeSuffix("```").trim()
     }
 
     private fun pointJsonSchema(): JSONObject = JSONObject().apply {

@@ -2,6 +2,16 @@ package com.example.data
 
 import android.content.Context
 
+const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+fun sanitizeGeminiModelName(raw: String): String {
+    val cleaned = raw
+        .trim()
+        .removePrefix("models/")
+        .trim()
+    return cleaned.ifBlank { DEFAULT_GEMINI_MODEL }
+}
+
 enum class AnalysisEngineMode(
     val titleAr: String,
     val subtitleAr: String
@@ -20,14 +30,18 @@ enum class AnalysisEngineMode(
     ),
     PERSONAL_GEMINI_API(
         titleAr = "مفتاح Gemini API الشخصي",
-        subtitleAr = "اتصال مباشر بـ Gemini باستخدام مفتاحك الشخصي المحفوظ على جهازك دون الحاجة لـ Firebase."
+        subtitleAr = "اتصال مباشر بـ Gemini باستخدام مفتاحك الشخصي والموديل الذي تحدده يدوياً دون الحاجة لـ Firebase."
     )
 }
 
 data class AnalysisEngineConfig(
     val mode: AnalysisEngineMode = AnalysisEngineMode.AUTO,
-    val personalApiKey: String = ""
-)
+    val personalApiKey: String = "",
+    val geminiModelName: String = DEFAULT_GEMINI_MODEL
+) {
+    val effectiveGeminiModel: String
+        get() = sanitizeGeminiModelName(geminiModelName)
+}
 
 class AnalysisEnginePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -40,7 +54,12 @@ class AnalysisEnginePreferences(context: Context) {
         val mode = AnalysisEngineMode.entries.firstOrNull { it.name == rawMode }
             ?: AnalysisEngineMode.AUTO
         val apiKey = prefs.getString(KEY_PERSONAL_API_KEY, "").orEmpty().trim()
-        return AnalysisEngineConfig(mode = mode, personalApiKey = apiKey)
+        val rawModel = prefs.getString(KEY_GEMINI_MODEL_NAME, DEFAULT_GEMINI_MODEL).orEmpty()
+        return AnalysisEngineConfig(
+            mode = mode,
+            personalApiKey = apiKey,
+            geminiModelName = sanitizeGeminiModelName(rawModel)
+        )
     }
 
     fun saveMode(mode: AnalysisEngineMode) {
@@ -55,9 +74,14 @@ class AnalysisEnginePreferences(context: Context) {
         prefs.edit().remove(KEY_PERSONAL_API_KEY).apply()
     }
 
+    fun saveGeminiModelName(modelName: String) {
+        prefs.edit().putString(KEY_GEMINI_MODEL_NAME, sanitizeGeminiModelName(modelName)).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "loomis_atelier_engine_prefs"
         private const val KEY_ENGINE_MODE = "analysis_engine_mode"
         private const val KEY_PERSONAL_API_KEY = "personal_gemini_api_key"
+        private const val KEY_GEMINI_MODEL_NAME = "custom_gemini_model_name"
     }
 }

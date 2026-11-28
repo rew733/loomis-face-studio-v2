@@ -84,32 +84,59 @@ object PortraitGeometryBuilder {
         val earTop = pt("earTop", NormalizedPoint(sidePlaneCenter.x, glabella.y + sphereRadiusY * 0.08f))
         val earBottom = pt("earBottom", NormalizedPoint(sidePlaneCenter.x, noseBase.y + sphereRadiusY * 0.04f))
 
-        // Aspect-corrected eye-line tilt angle
+        // Aspect-corrected eye-line tilt angle & orthonormal head frame (in normalized aspect space)
         val dxEyes = (rightEyeCenter.x - leftEyeCenter.x) * imageAspectRatio
         val dyEyes = (rightEyeCenter.y - leftEyeCenter.y)
         val computedTiltRad = if (abs(dxEyes) > 0.01f) atan2(dyEyes, dxEyes) else Math.toRadians(aiTiltDegrees.toDouble()).toFloat()
         val computedTiltDeg = Math.toDegrees(computedTiltRad.toDouble()).toFloat().coerceIn(-35f, 35f)
 
-        // Helper to build tilted horizontal Loomis band lines centered at an anchor
-        val halfSpanX = (sphereRadiusX * 1.32f).coerceIn(0.14f, 0.44f)
-        fun tiltedLine(anchor: NormalizedPoint, spanX: Float, label: String): LineSegment {
-            val cosA = cos(computedTiltRad)
-            val sinA = sin(computedTiltRad)
-            val dx = spanX * cosA
-            val dy = spanX * sinA * imageAspectRatio
+        val cosA = cos(computedTiltRad)
+        val sinA = sin(computedTiltRad)
+        // Unit axis along face centerline downward in aspect-scaled coordinates (x*ar, y)
+        val vxA = -sinA
+        val vyA = cosA
+
+        // Project any point onto the straight tilted centerline anchored at glabella (prevents crooked bands)
+        fun projectOntoCenterAxis(p: NormalizedPoint): NormalizedPoint {
+            val relX = (p.x - glabella.x) * imageAspectRatio
+            val relY = p.y - glabella.y
+            val t = relX * vxA + relY * vyA
+            return NormalizedPoint(
+                x = glabella.x + (t * vxA) / imageAspectRatio,
+                y = glabella.y + t * vyA
+            ).clamped()
+        }
+
+        // Helper to build strictly parallel tilted horizontal Loomis band lines centered on the head axis
+        val halfSpanAspect = (sphereRadiusX * imageAspectRatio * 1.18f).coerceIn(0.10f, 0.45f)
+        fun tiltedLine(anchor: NormalizedPoint, spanAspect: Float, label: String): LineSegment {
+            val centeredAnchor = if (abs(yawDegrees) < 15f) projectOntoCenterAxis(anchor) else anchor
+            val dxNorm = (spanAspect * cosA) / imageAspectRatio
+            val dyNorm = spanAspect * sinA
             return LineSegment(
-                start = NormalizedPoint(anchor.x - dx, anchor.y - dy).clamped(),
-                end = NormalizedPoint(anchor.x + dx, anchor.y + dy).clamped(),
+                start = NormalizedPoint(centeredAnchor.x - dxNorm, centeredAnchor.y - dyNorm).clamped(),
+                end = NormalizedPoint(centeredAnchor.x + dxNorm, centeredAnchor.y + dyNorm).clamped(),
                 labelAr = label
             )
         }
 
-        val hairlineLine = tiltedLine(hairline, halfSpanX * 0.92f, "خط منبت الشعر")
-        val browLine = tiltedLine(glabella, halfSpanX, "خط الحاجب")
-        val noseBaseLine = tiltedLine(noseBase, halfSpanX * 0.96f, "قاعدة الأنف")
-        val chinLine = tiltedLine(chinTip, halfSpanX * 0.72f, "خط الذقن")
+        val hairlineLine = tiltedLine(hairline, halfSpanAspect * 0.94f, "خط منبت الشعر")
+        val browLine = tiltedLine(glabella, halfSpanAspect * 1.04f, "خط الحاجب")
+        val noseBaseLine = tiltedLine(noseBase, halfSpanAspect * 0.96f, "قاعدة الأنف")
+        val chinLine = tiltedLine(chinTip, halfSpanAspect * 0.80f, "خط الذقن")
 
-        val centerAxis = listOf(topOfHead, hairline, glabella, noseBridge, noseTip, upperLip, lowerLip, chinTip)
+        val centerAxis = if (abs(yawDegrees) < 12f) {
+            // Crisp straight tilted meridian from top of skull to chin in front view
+            listOf(
+                projectOntoCenterAxis(topOfHead),
+                projectOntoCenterAxis(hairline),
+                glabella,
+                projectOntoCenterAxis(noseBase),
+                projectOntoCenterAxis(chinTip)
+            )
+        } else {
+            listOf(topOfHead, hairline, glabella, noseBridge, noseTip, upperLip, lowerLip, chinTip)
+        }
         val jawline = listOf(leftCheek, leftJaw, chinTip, rightJaw, rightCheek)
 
         val loomis = LoomisGeometry(
