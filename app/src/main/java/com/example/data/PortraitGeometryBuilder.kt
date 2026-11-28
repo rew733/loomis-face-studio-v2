@@ -294,10 +294,11 @@ object PortraitGeometryBuilder {
             )
         )
 
-        // Enrich steps with real coordinate cues matching each stage
+        // Enrich steps with real centimeter cues (A4 reference scale) matching each stage
         val finalSteps = enrichStepsWithCoordinates(
             rawSteps = rawSteps,
             sphereCenter = sphereCenter,
+            sphereRadiusY = sphereRadiusY,
             sidePlaneCenter = sidePlaneCenter,
             glabella = glabella,
             noseBase = noseBase,
@@ -306,7 +307,8 @@ object PortraitGeometryBuilder {
             rightEyeCenter = rightEyeCenter,
             upperLip = upperLip,
             computedTiltDeg = computedTiltDeg,
-            thirdsData = thirdsData
+            thirdsData = thirdsData,
+            imageAspectRatio = imageAspectRatio
         )
 
         return PortraitAnalysisResult(
@@ -501,6 +503,7 @@ object PortraitGeometryBuilder {
     private fun enrichStepsWithCoordinates(
         rawSteps: List<DrawingStep>,
         sphereCenter: NormalizedPoint,
+        sphereRadiusY: Float,
         sidePlaneCenter: NormalizedPoint,
         glabella: NormalizedPoint,
         noseBase: NormalizedPoint,
@@ -509,16 +512,25 @@ object PortraitGeometryBuilder {
         rightEyeCenter: NormalizedPoint,
         upperLip: NormalizedPoint,
         computedTiltDeg: Float,
-        thirdsData: FacialThirdsData
+        thirdsData: FacialThirdsData,
+        imageAspectRatio: Float
     ): List<DrawingStep> {
+        val ar = imageAspectRatio.coerceIn(0.35f, 2.8f)
+        val fitH = kotlin.math.min(27.7f, 19.0f / ar)
+        val fitW = fitH * ar
+        fun cmPt(p: NormalizedPoint): String =
+            String.format(Locale.US, "(%.1f , %.1f سم)", p.x * fitW, p.y * fitH)
+        val sphereDiameterCm = sphereRadiusY * 2f * fitH
+        val eyeGapCm = hypot((rightEyeCenter.x - leftEyeCenter.x) * fitW, (rightEyeCenter.y - leftEyeCenter.y) * fitH)
+
         val stageCoordinateCues = mapOf(
-            1 to "مركز الكرة ${sphereCenter.toPercentLabel()}",
-            2 to "المستوى الجانبي ${sidePlaneCenter.toPercentLabel()} | ميل ${String.format(Locale.US, "%.1f°", computedTiltDeg)}",
+            1 to "مركز الكرة ${cmPt(sphereCenter)} | قطر الدائرة ${String.format(Locale.US, "%.1f سم", sphereDiameterCm)}",
+            2 to "المستوى الجانبي ${cmPt(sidePlaneCenter)} | ميل ${String.format(Locale.US, "%.1f°", computedTiltDeg)}",
             3 to "الأثلاث: ${String.format(Locale.US, "%.0f%% / %.0f%% / %.0f%%", thirdsData.upperPercent, thirdsData.middlePercent, thirdsData.lowerPercent)}",
-            4 to "طرف الذقن ${chinTip.toPercentLabel()}",
-            5 to "العينان: ${leftEyeCenter.toCompactCoord()} و ${rightEyeCenter.toCompactCoord()}",
-            6 to "قاعدة الأنف ${noseBase.toCompactCoord()} | الفم ${upperLip.toCompactCoord()}",
-            7 to "القطب ${glabella.toCompactCoord()} ← تظليل المستويات واللمسات الأخيرة"
+            4 to "طرف الذقن ${cmPt(chinTip)}",
+            5 to "البعد بين البؤبؤين ${String.format(Locale.US, "%.1f سم", eyeGapCm)} | ${cmPt(leftEyeCenter)} و ${cmPt(rightEyeCenter)}",
+            6 to "قاعدة الأنف ${cmPt(noseBase)} | الفم ${cmPt(upperLip)}",
+            7 to "القطب ${cmPt(glabella)} ← تظليل المستويات واللمسات الأخيرة"
         )
 
         if (rawSteps.size >= 5) {

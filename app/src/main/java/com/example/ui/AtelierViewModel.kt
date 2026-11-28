@@ -14,6 +14,7 @@ import com.example.data.BitmapUtils
 import com.example.data.PortraitAnalysisRepository
 import com.example.model.DrawingMethod
 import com.example.model.NormalizedPoint
+import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
 import com.example.model.SketchStroke
 import com.example.model.StudioSamplePortrait
@@ -66,7 +67,9 @@ data class AtelierUiState(
     val isFirebaseReady: Boolean = false,
     val activeEngineBadgeAr: String? = null,
     val fallbackNoticeAr: String? = null,
-    val showEngineSettingsDialog: Boolean = false
+    val showEngineSettingsDialog: Boolean = false,
+    val paperScalePreset: PaperScalePreset = PaperScalePreset.A4,
+    val customHeadHeightCm: Float? = null
 ) {
     val studioSamples: List<StudioSamplePortrait>
         get() = listOf(
@@ -429,6 +432,21 @@ class AtelierViewModel(
 
     fun closeMethodGuide() {
         _uiState.update { it.copy(isInAcademyPreview = false) }
+    }
+
+    fun selectPaperScalePreset(preset: PaperScalePreset) {
+        _uiState.update {
+            it.copy(
+                paperScalePreset = preset,
+                customHeadHeightCm = null
+            )
+        }
+    }
+
+    fun updateCustomHeadHeightCm(heightCm: Float) {
+        _uiState.update {
+            it.copy(customHeadHeightCm = heightCm.coerceIn(10f, 35f))
+        }
     }
 
     fun returnToHome() {

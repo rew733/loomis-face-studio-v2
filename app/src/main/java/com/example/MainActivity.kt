@@ -131,7 +131,9 @@ class MainActivity : ComponentActivity() {
                             onUpdateLoomisGuide = atelierViewModel::updateLoomisGuideState,
                             onResetLoomisGuide = atelierViewModel::resetLoomisGuideToAnalysis,
                             onOpenTutorialMode = atelierViewModel::openTutorialMode,
-                            onOpenEngineSettings = atelierViewModel::openEngineSettings
+                            onOpenEngineSettings = atelierViewModel::openEngineSettings,
+                            onSelectPaperScalePreset = atelierViewModel::selectPaperScalePreset,
+                            onCustomHeadHeightChange = atelierViewModel::updateCustomHeadHeightCm
                         )
                     }
                 }

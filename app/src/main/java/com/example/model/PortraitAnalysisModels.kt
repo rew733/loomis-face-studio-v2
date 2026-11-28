@@ -139,6 +139,53 @@ data class DrawingStep(
     val visualStage: Int // 1..7
 )
 
+enum class PaperScalePreset(
+    val titleAr: String,
+    val dimensionsLabelAr: String,
+    val widthCm: Float,
+    val heightCm: Float,
+    val fixedHeadHeightCm: Float? = null
+) {
+    A4("ورقة A4", "21 × 29.7 سم", 21.0f, 29.7f),
+    A5("ورقة A5", "14.8 × 21 سم", 14.8f, 21.0f),
+    A3("ورقة A3", "29.7 × 42 سم", 29.7f, 42.0f),
+    LIFE_SIZE("حجم طبيعي", "رأس 22 سم", 21.0f, 29.7f, fixedHeadHeightCm = 22.0f)
+}
+
+data class DrawingScaleMetrics(
+    val widthCm: Float,
+    val heightCm: Float,
+    val scaleLabelAr: String
+) {
+    fun xCm(p: NormalizedPoint): Float = p.x * widthCm
+    fun yCm(p: NormalizedPoint): Float = p.y * heightCm
+
+    fun distanceCm(a: NormalizedPoint, b: NormalizedPoint): Float =
+        kotlin.math.hypot((b.x - a.x) * widthCm, (b.y - a.y) * heightCm)
+
+    fun toCmCoordLabel(p: NormalizedPoint): String =
+        String.format(java.util.Locale.US, "X: %.1f سم  •  Y: %.1f سم", xCm(p), yCm(p))
+
+    fun toCompactCmLabel(p: NormalizedPoint): String =
+        String.format(java.util.Locale.US, "%.1f , %.1f سم", xCm(p), yCm(p))
+
+    fun toRelativeFromCenterAr(p: NormalizedPoint, center: NormalizedPoint): String {
+        val dxCm = (p.x - center.x) * widthCm
+        val dyCm = (p.y - center.y) * heightCm
+        val hPart = when {
+            kotlin.math.abs(dxCm) < 0.15f -> "على المحور"
+            dxCm > 0f -> String.format(java.util.Locale.US, "%.1f سم يمين", dxCm)
+            else -> String.format(java.util.Locale.US, "%.1f سم يسار", -dxCm)
+        }
+        val vPart = when {
+            kotlin.math.abs(dyCm) < 0.15f -> "مستوى المركز"
+            dyCm > 0f -> String.format(java.util.Locale.US, "%.1f سم أسفل", dyCm)
+            else -> String.format(java.util.Locale.US, "%.1f سم أعلى", -dyCm)
+        }
+        return "من مركز الدائرة: $hPart • $vPart"
+    }
+}
+
 data class PortraitAnalysisResult(
     val poseLabelAr: String,
     val faceShapeAr: String,
@@ -157,7 +204,37 @@ data class PortraitAnalysisResult(
     val thirdsData: FacialThirdsData,
     val measurements: List<ProportionMeasurement>,
     val steps: List<DrawingStep>
-)
+) {
+    fun computeDrawingScale(
+        preset: PaperScalePreset = PaperScalePreset.A4,
+        customHeadHeightCm: Float? = null
+    ): DrawingScaleMetrics {
+        val ar = imageAspectRatio.coerceIn(0.35f, 2.8f)
+        val targetHeadH = customHeadHeightCm ?: preset.fixedHeadHeightCm
+        if (targetHeadH != null) {
+            val top = landmarkMap["topOfHead"] ?: NormalizedPoint(0.5f, 0.2f)
+            val chin = landmarkMap["chinTip"] ?: NormalizedPoint(0.5f, 0.8f)
+            val headNormY = kotlin.math.hypot((chin.x - top.x) * ar, (chin.y - top.y)).coerceAtLeast(0.12f)
+            val heightCm = (targetHeadH / headNormY).coerceIn(10f, 120f)
+            val widthCm = heightCm * ar
+            val label = if (customHeadHeightCm != null) {
+                String.format(java.util.Locale.US, "ارتفاع الرأس المخصص: %.1f سم", targetHeadH)
+            } else {
+                "${preset.titleAr} (${preset.dimensionsLabelAr})"
+            }
+            return DrawingScaleMetrics(widthCm = widthCm, heightCm = heightCm, scaleLabelAr = label)
+        }
+        val usableW = (preset.widthCm - 2f).coerceAtLeast(8f)
+        val usableH = (preset.heightCm - 2f).coerceAtLeast(8f)
+        val fitH = kotlin.math.min(usableH, usableW / ar)
+        val fitW = fitH * ar
+        return DrawingScaleMetrics(
+            widthCm = fitW,
+            heightCm = fitH,
+            scaleLabelAr = "${preset.titleAr} (منطقة الرسم ${String.format(java.util.Locale.US, "%.1f × %.1f سم", fitW, fitH)})"
+        )
+    }
+}
 
 data class StudioSamplePortrait(
     val id: String,

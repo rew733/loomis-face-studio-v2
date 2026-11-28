@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.model.DrawingMethod
+import com.example.model.DrawingScaleMetrics
 import com.example.model.NormalizedPoint
 import com.example.model.PlaneShade
 import com.example.model.PortraitAnalysisResult
@@ -58,6 +59,7 @@ fun PortraitDraftingCanvas(
     sketchStrokes: List<SketchStroke>,
     onLandmarkSelected: (String?) -> Unit,
     onStrokeFinished: (List<NormalizedPoint>) -> Unit,
+    drawingScale: DrawingScaleMetrics? = null,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -220,8 +222,10 @@ fun PortraitDraftingCanvas(
 
                     // 3. Landmark Pins & Coordinate Callouts
                     if (showLandmarks) {
+                        val effectiveScale = drawingScale ?: analysis.computeDrawingScale()
                         drawLandmarkNodes(
                             analysis = analysis,
+                            drawingScale = effectiveScale,
                             toCanvas = ::toCanvas,
                             selectedLandmarkId = selectedLandmarkId,
                             showAllCoords = showCoordinateBadges || selectedMethod == DrawingMethod.GRID,
@@ -765,6 +769,7 @@ private fun DrawScope.drawNoseAndMouthConstruction(
 
 private fun DrawScope.drawLandmarkNodes(
     analysis: PortraitAnalysisResult,
+    drawingScale: DrawingScaleMetrics,
     toCanvas: (NormalizedPoint) -> Offset,
     selectedLandmarkId: String?,
     showAllCoords: Boolean,
@@ -797,7 +802,7 @@ private fun DrawScope.drawLandmarkNodes(
                 style = Stroke(width = 3f)
             )
             drawCanvasPillLabel(
-                text = lm.point.toCompactCoord(),
+                text = drawingScale.toCompactCmLabel(lm.point),
                 position = Offset(pos.x + 14f, pos.y - 16f),
                 bgColor = colors.graphite.copy(alpha = 0.92f),
                 textColor = colors.gold,
@@ -818,7 +823,7 @@ private fun DrawScope.drawLandmarkNodes(
             )
             if (showAllCoords && lm.id in keyIdsForGrid) {
                 drawCanvasPillLabel(
-                    text = lm.point.toCompactCoord(),
+                    text = drawingScale.toCompactCmLabel(lm.point),
                     position = Offset(pos.x + 10f, pos.y - 10f),
                     bgColor = colors.graphite.copy(alpha = 0.78f),
                     textColor = Color.White,

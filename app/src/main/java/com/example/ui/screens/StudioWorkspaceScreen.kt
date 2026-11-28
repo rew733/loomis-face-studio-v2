@@ -83,7 +83,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.DrawingMethod
+import com.example.model.DrawingScaleMetrics
 import com.example.model.NormalizedPoint
+import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
 import com.example.ui.AnalysisUiState
 import com.example.ui.AtelierUiState
@@ -122,7 +124,9 @@ fun StudioWorkspaceScreen(
     onUpdateLoomisGuide: (LoomisGuideState) -> Unit,
     onResetLoomisGuide: () -> Unit,
     onOpenTutorialMode: () -> Unit,
-    onOpenEngineSettings: () -> Unit
+    onOpenEngineSettings: () -> Unit,
+    onSelectPaperScalePreset: (PaperScalePreset) -> Unit,
+    onCustomHeadHeightChange: (Float) -> Unit
 ) {
     BackHandler(onBack = onBackHome)
 
@@ -342,6 +346,10 @@ fun StudioWorkspaceScreen(
                             StudioTab.MEASUREMENTS -> MeasurementsPanel(
                                 analysis = state.result,
                                 selectedLandmarkId = uiState.selectedLandmarkId,
+                                paperScalePreset = uiState.paperScalePreset,
+                                customHeadHeightCm = uiState.customHeadHeightCm,
+                                onSelectPaperScalePreset = onSelectPaperScalePreset,
+                                onCustomHeadHeightChange = onCustomHeadHeightChange,
                                 onInspectLandmarkOnCanvas = { landmarkId ->
                                     onSelectLandmark(landmarkId)
                                     onSelectTab(StudioTab.CANVAS)
@@ -388,6 +396,9 @@ private fun CanvasStudioContent(
     val selectedLandmark = remember(analysis.landmarks, uiState.selectedLandmarkId) {
         analysis.landmarks.firstOrNull { it.id == uiState.selectedLandmarkId }
     }
+    val drawingScale = remember(analysis, uiState.paperScalePreset, uiState.customHeadHeightCm) {
+        analysis.computeDrawingScale(uiState.paperScalePreset, uiState.customHeadHeightCm)
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideScreen = maxWidth >= 720.dp
@@ -422,6 +433,7 @@ private fun CanvasStudioContent(
                         sketchStrokes = uiState.sketchStrokes,
                         onLandmarkSelected = onSelectLandmark,
                         onStrokeFinished = onStrokeFinished,
+                        drawingScale = drawingScale,
                         modifier = Modifier
                             .weight(1.25f)
                             .fillMaxHeight()
@@ -436,7 +448,11 @@ private fun CanvasStudioContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     MethodSelectorRow(uiState.selectedMethod, onSelectMethod)
-                    SelectedLandmarkInspectorCard(selectedLandmark)
+                    SelectedLandmarkInspectorCard(
+                        landmark = selectedLandmark,
+                        drawingScale = drawingScale,
+                        sphereCenter = analysis.loomis.sphereCenter
+                    )
                     DraftingControlDeck(
                         uiState = uiState,
                         onOpacityChange = onOpacityChange,
@@ -491,6 +507,7 @@ private fun CanvasStudioContent(
                             sketchStrokes = uiState.sketchStrokes,
                             onLandmarkSelected = onSelectLandmark,
                             onStrokeFinished = onStrokeFinished,
+                            drawingScale = drawingScale,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -523,7 +540,10 @@ private fun CanvasStudioContent(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = selectedLandmark.noteAr,
+                                            text = drawingScale.toRelativeFromCenterAr(
+                                                selectedLandmark.point,
+                                                analysis.loomis.sphereCenter
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -531,7 +551,7 @@ private fun CanvasStudioContent(
                                         )
                                     }
                                     Text(
-                                        text = selectedLandmark.point.toPercentLabel(),
+                                        text = drawingScale.toCmCoordLabel(selectedLandmark.point),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = JetBrainsMonoFontFamily,
                                         color = MaterialTheme.colorScheme.primary
@@ -621,6 +641,9 @@ private fun StepByStepCoachContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(22.dp))
         ) {
+            val stepDrawingScale = remember(analysis, uiState.paperScalePreset, uiState.customHeadHeightCm) {
+                analysis.computeDrawingScale(uiState.paperScalePreset, uiState.customHeadHeightCm)
+            }
             PortraitDraftingCanvas(
                 bitmap = bitmap,
                 analysis = analysis,
@@ -636,6 +659,7 @@ private fun StepByStepCoachContent(
                 sketchStrokes = uiState.sketchStrokes,
                 onLandmarkSelected = {},
                 onStrokeFinished = onStrokeFinished,
+                drawingScale = stepDrawingScale,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -876,7 +900,9 @@ private fun MethodSelectorRow(
 
 @Composable
 private fun SelectedLandmarkInspectorCard(
-    landmark: com.example.model.LandmarkPoint?
+    landmark: com.example.model.LandmarkPoint?,
+    drawingScale: DrawingScaleMetrics,
+    sphereCenter: NormalizedPoint
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -900,12 +926,17 @@ private fun SelectedLandmarkInspectorCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = landmark.point.toPercentLabel(),
+                        text = drawingScale.toCmCoordLabel(landmark.point),
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = JetBrainsMonoFontFamily,
                         color = MaterialTheme.colorScheme.secondary
                     )
                 }
+                Text(
+                    text = drawingScale.toRelativeFromCenterAr(landmark.point, sphereCenter),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 Text(
                     text = landmark.noteAr,
                     style = MaterialTheme.typography.bodySmall,
