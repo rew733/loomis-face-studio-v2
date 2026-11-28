@@ -1,17 +1,37 @@
 package com.example.data
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.example.model.DrawingStep
 import com.example.model.NormalizedPoint
 import com.example.model.PortraitAnalysisResult
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
+import java.util.Locale
 
-class PortraitAnalysisRepository {
+private const val REPO_TAG = "PortraitAnalysisRepo"
+
+data class AnalysisOutcome(
+    val result: PortraitAnalysisResult,
+    val engineBadgeAr: String,
+    val fallbackNoticeAr: String? = null
+)
+
+class PortraitAnalysisRepository(
+    private val onDeviceAnalyzer: OnDevicePortraitAnalyzer = OnDevicePortraitAnalyzer(),
+    private val directGeminiAnalyzer: DirectGeminiAnalyzer = DirectGeminiAnalyzer()
+) {
+
+    fun isFirebaseReady(context: Context): Boolean = runCatching {
+        FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+    }.getOrDefault(false)
 
     private fun pointSchema(description: String): Schema = Schema.obj(
         properties = mapOf(
@@ -93,56 +113,153 @@ class PortraitAnalysisRepository {
         )
     }
 
-    private val model by lazy {
-        val config = generationConfig {
+    private fun createFirebaseModel() = Firebase.ai.generativeModel(
+        modelName = "gemini-3.8-flash",
+        generationConfig = generationConfig {
             responseMimeType = "application/json"
             responseSchema = analysisSchema
             temperature = 0.2f
         }
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = config
-        )
+    )
+
+    private fun buildAnalysisPrompt(aspectRatio: Float): String = """
+        You are an elite classical portrait drawing master specializing in the Andrew Loomis method, Frank Reilly abstraction, and Asaro planes.
+        Carefully measure this portrait photograph with extreme geometric precision.
+        
+        COORDINATE SYSTEM RULES (CRITICAL):
+        - All coordinates MUST be normalized floats between 0.0 and 1.0 relative to the full image dimensions:
+          - x = 0.0 is the far LEFT edge of the image; x = 1.0 is the far RIGHT edge of the image.
+          - y = 0.0 is the TOP edge of the image; y = 1.0 is the BOTTOM edge of the image.
+        - "left" and "right" in landmark keys ALWAYS refer to the VIEWER'S left and VIEWER'S right side of the image (so leftEyeCenter.x < rightEyeCenter.x).
+        - Measure the actual pixel positions of every facial feature in THIS exact photo—do not guess generic centered coordinates!
+        - For the Andrew Loomis cranial sphere:
+          - sphereCenter should sit inside the upper skull (roughly at eye/brow height horizontally centered on the full cranium, NOT just the visible face mask).
+          - sphereRadiusX and sphereRadiusY should fit the cranium top-to-nose-base sphere tightly (remember: because the image aspect ratio is ${"%.2f".format(Locale.US, aspectRatio)}, a circular sphere in pixels has sphereRadiusX / sphereRadiusY ≈ ${"%.2f".format(Locale.US, 1f / aspectRatio)}).
+          - sidePlaneCenter is the center of the cut oval on the visible side of the skull near the ear/temple (approximately 2/3 the radius of the main sphere).
+        - Write all text fields (poseLabelAr, faceShapeAr, lightingDirectionAr, simplificationSummaryAr, and the 7 drawingSteps) in clear, refined, pedagogical Arabic tailored specifically to THIS portrait's head turn, proportions, and shadows.
+        - Provide exactly 7 progressive drawingSteps matching stages 1..7:
+          1: الكرة القحفية (Loomis sphere)
+          2: المستوى الجانبي ومحور الاتجاه (Side plane & center axis)
+          3: تقسيم الأثلاث الأفقية (Hairline, brow, nose, chin bands)
+          4: بناء الفك والأذن (Jawline drop & ear placement)
+          5: تموضع العينين والحاجبين (Eye sockets & brows with eye-width unit)
+          6: تبسيط الأنف والفم (Nose prism & mouth alignment)
+          7: مستويات الضوء والظل والتفاصيل (Asaro planes & shading)
+    """.trimIndent()
+
+    suspend fun analyzePortrait(
+        context: Context,
+        bitmap: Bitmap,
+        config: AnalysisEngineConfig
+    ): AnalysisOutcome {
+        val aspectRatio = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+        val appContext = context.applicationContext
+
+        return when (config.mode) {
+            AnalysisEngineMode.ON_DEVICE_MLKIT -> {
+                val result = onDeviceAnalyzer.analyze(bitmap)
+                AnalysisOutcome(
+                    result = result,
+                    engineBadgeAr = "محرك محلي ML Kit"
+                )
+            }
+
+            AnalysisEngineMode.FIREBASE_AI -> {
+                val result = analyzeViaFirebaseAi(bitmap, aspectRatio)
+                AnalysisOutcome(
+                    result = result,
+                    engineBadgeAr = "Firebase AI Logic"
+                )
+            }
+
+            AnalysisEngineMode.PERSONAL_GEMINI_API -> {
+                val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey)
+                AnalysisOutcome(
+                    result = result,
+                    engineBadgeAr = "Gemini API الشخصي"
+                )
+            }
+
+            AnalysisEngineMode.AUTO -> {
+                // 1. If user saved a personal Gemini API key, try direct Gemini first
+                if (config.personalApiKey.isNotBlank()) {
+                    try {
+                        val result = analyzeViaPersonalGeminiKey(bitmap, aspectRatio, config.personalApiKey)
+                        return AnalysisOutcome(
+                            result = result,
+                            engineBadgeAr = "Gemini API الشخصي"
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(REPO_TAG, "Personal Gemini API failed in AUTO mode; falling back to on-device ML Kit", e)
+                        val localResult = onDeviceAnalyzer.analyze(bitmap)
+                        return AnalysisOutcome(
+                            result = localResult,
+                            engineBadgeAr = "محرك محلي ML Kit",
+                            fallbackNoticeAr = "تعذر الاتصال بمفتاح Gemini الشخصي، فتم التحليل تلقائياً عبر ML Kit المحلي."
+                        )
+                    }
+                }
+
+                // 2. If FirebaseApp is initialized, try Firebase AI Logic first
+                if (isFirebaseReady(appContext)) {
+                    try {
+                        val result = analyzeViaFirebaseAi(bitmap, aspectRatio)
+                        return AnalysisOutcome(
+                            result = result,
+                            engineBadgeAr = "Firebase AI Logic"
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(REPO_TAG, "Firebase AI Logic failed in AUTO mode; falling back to on-device ML Kit", e)
+                        val localResult = onDeviceAnalyzer.analyze(bitmap)
+                        return AnalysisOutcome(
+                            result = localResult,
+                            engineBadgeAr = "محرك محلي ML Kit",
+                            fallbackNoticeAr = "تعذر الاتصال السحابي بـ Firebase، فتم التحليل فورياً عبر محرك ML Kit المحلي."
+                        )
+                    }
+                }
+
+                // 3. Otherwise run on-device ML Kit immediately with zero Firebase failure
+                val localResult = onDeviceAnalyzer.analyze(bitmap)
+                AnalysisOutcome(
+                    result = localResult,
+                    engineBadgeAr = "محرك محلي ML Kit"
+                )
+            }
+        }
     }
 
-    suspend fun analyzePortrait(bitmap: Bitmap): PortraitAnalysisResult {
-        val aspectRatio = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
-
-        val prompt = """
-            You are an elite classical portrait drawing master specializing in the Andrew Loomis method, Frank Reilly abstraction, and Asaro planes.
-            Carefully measure this portrait photograph with extreme geometric precision.
-            
-            COORDINATE SYSTEM RULES (CRITICAL):
-            - All coordinates MUST be normalized floats between 0.0 and 1.0 relative to the full image dimensions:
-              - x = 0.0 is the far LEFT edge of the image; x = 1.0 is the far RIGHT edge of the image.
-              - y = 0.0 is the TOP edge of the image; y = 1.0 is the BOTTOM edge of the image.
-            - "left" and "right" in landmark keys ALWAYS refer to the VIEWER'S left and VIEWER'S right side of the image (so leftEyeCenter.x < rightEyeCenter.x).
-            - Measure the actual pixel positions of every facial feature in THIS exact photo—do not guess generic centered coordinates!
-            - For the Andrew Loomis cranial sphere:
-              - sphereCenter should sit inside the upper skull (roughly at eye/brow height horizontally centered on the full cranium, NOT just the visible face mask).
-              - sphereRadiusX and sphereRadiusY should fit the cranium top-to-nose-base sphere tightly (remember: because the image aspect ratio is ${"%.2f".format(java.util.Locale.US, aspectRatio)}, a circular sphere in pixels has sphereRadiusX / sphereRadiusY ≈ ${"%.2f".format(java.util.Locale.US, 1f / aspectRatio)}).
-              - sidePlaneCenter is the center of the cut oval on the visible side of the skull near the ear/temple (approximately 2/3 the radius of the main sphere).
-            - Write all text fields (poseLabelAr, faceShapeAr, lightingDirectionAr, simplificationSummaryAr, and the 7 drawingSteps) in clear, refined, pedagogical Arabic tailored specifically to THIS portrait's head turn, proportions, and shadows.
-            - Provide exactly 7 progressive drawingSteps matching stages 1..7:
-              1: الكرة القحفية (Loomis sphere)
-              2: المستوى الجانبي ومحور الاتجاه (Side plane & center axis)
-              3: تقسيم الأثلاث الأفقية (Hairline, brow, nose, chin bands)
-              4: بناء الفك والأذن (Jawline drop & ear placement)
-              5: تموضع العينين والحاجبين (Eye sockets & brows with eye-width unit)
-              6: تبسيط الأنف والفم (Nose prism & mouth alignment)
-              7: مستويات الضوء والظل والتفاصيل (Asaro planes & shading)
-        """.trimIndent()
-
-        val response = model.generateContent(
+    private suspend fun analyzeViaFirebaseAi(
+        bitmap: Bitmap,
+        aspectRatio: Float
+    ): PortraitAnalysisResult {
+        val prompt = buildAnalysisPrompt(aspectRatio)
+        val response = createFirebaseModel().generateContent(
             content {
                 image(bitmap)
                 text(prompt)
             }
         )
-
         val jsonText = response.text?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("لم يُرجع نموذج التحليل استجابة صالحة. يرجى المحاولة مجدداً.")
+        return parseResponse(jsonText, aspectRatio)
+    }
 
+    private suspend fun analyzeViaPersonalGeminiKey(
+        bitmap: Bitmap,
+        aspectRatio: Float,
+        apiKey: String
+    ): PortraitAnalysisResult {
+        val prompt = buildAnalysisPrompt(aspectRatio)
+        val jsonText = directGeminiAnalyzer.requestAnalysisJson(
+            bitmap = bitmap,
+            prompt = prompt,
+            apiKey = apiKey
+        )
         return parseResponse(jsonText, aspectRatio)
     }
 

@@ -35,10 +35,12 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -62,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AnalysisEngineMode
 import com.example.model.DrawingMethod
 import com.example.model.StudioSamplePortrait
 import com.example.ui.theme.LocalAtelierOverlayColors
@@ -69,10 +72,13 @@ import com.example.ui.theme.LocalAtelierOverlayColors
 @Composable
 fun HomeUploadScreen(
     samples: List<StudioSamplePortrait>,
+    engineMode: AnalysisEngineMode,
+    hasPersonalApiKey: Boolean,
     onPickImageClick: () -> Unit,
     onSampleSelected: (StudioSamplePortrait) -> Unit,
     onOpenTutorialMode: () -> Unit,
     onMethodSelected: (DrawingMethod) -> Unit,
+    onOpenEngineSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
@@ -159,33 +165,92 @@ fun HomeUploadScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(42.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Architecture,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(22.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Architecture,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.app_name),
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.app_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.app_name),
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+
+                                FilledTonalIconButton(
+                                    onClick = onOpenEngineSettings,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("home_engine_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = "إعدادات محرك التحليل"
+                                    )
+                                }
+                            }
+
+                            // Active Engine Quick Chip
+                            Surface(
+                                onClick = onOpenEngineSettings,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                modifier = Modifier.testTag("home_engine_status_chip")
+                            ) {
+                                val engineStatusLabel = when {
+                                    engineMode == AnalysisEngineMode.PERSONAL_GEMINI_API && hasPersonalApiKey ->
+                                        "المحرك: Gemini API الشخصي"
+                                    engineMode == AnalysisEngineMode.ON_DEVICE_MLKIT ->
+                                        "المحرك: ML Kit المحلي (بدون إنترنت)"
+                                    engineMode == AnalysisEngineMode.FIREBASE_AI ->
+                                        "المحرك: Firebase AI Logic"
+                                    hasPersonalApiKey ->
+                                        "المحرك: تلقائي (Gemini الشخصي + ML Kit)"
+                                    else ->
+                                        "المحرك: تلقائي ذكي (سحابي + ML Kit محلي)"
+                                }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = stringResource(R.string.app_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = engineStatusLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

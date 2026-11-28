@@ -7,6 +7,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.AnalysisEngineConfig
+import com.example.data.AnalysisEngineMode
+import com.example.data.AnalysisEnginePreferences
 import com.example.data.BitmapUtils
 import com.example.data.PortraitAnalysisRepository
 import com.example.model.DrawingMethod
@@ -58,7 +61,12 @@ data class AtelierUiState(
     val loomisGuideState: LoomisGuideState = LoomisGuideState(),
     val isInTutorialMode: Boolean = false,
     val isInAcademyPreview: Boolean = false,
-    val isInWorkspace: Boolean = false
+    val isInWorkspace: Boolean = false,
+    val engineConfig: AnalysisEngineConfig = AnalysisEngineConfig(),
+    val isFirebaseReady: Boolean = false,
+    val activeEngineBadgeAr: String? = null,
+    val fallbackNoticeAr: String? = null,
+    val showEngineSettingsDialog: Boolean = false
 ) {
     val studioSamples: List<StudioSamplePortrait>
         get() = listOf(
@@ -86,7 +94,57 @@ class AtelierViewModel(
     private val _uiState = MutableStateFlow(AtelierUiState())
     val uiState: StateFlow<AtelierUiState> = _uiState.asStateFlow()
 
+    private var settingsInitialized = false
+
+    fun initializeSettings(context: Context) {
+        if (settingsInitialized) return
+        settingsInitialized = true
+        val appContext = context.applicationContext
+        val prefs = AnalysisEnginePreferences(appContext)
+        val config = prefs.load()
+        val firebaseReady = repository.isFirebaseReady(appContext)
+        _uiState.update {
+            it.copy(
+                engineConfig = config,
+                isFirebaseReady = firebaseReady
+            )
+        }
+    }
+
+    fun openEngineSettings() {
+        _uiState.update { it.copy(showEngineSettingsDialog = true) }
+    }
+
+    fun closeEngineSettings() {
+        _uiState.update { it.copy(showEngineSettingsDialog = false) }
+    }
+
+    fun saveEngineSettings(context: Context, mode: AnalysisEngineMode, personalApiKey: String) {
+        val appContext = context.applicationContext
+        val prefs = AnalysisEnginePreferences(appContext)
+        prefs.saveMode(mode)
+        if (personalApiKey.isBlank()) {
+            prefs.clearPersonalApiKey()
+        } else {
+            prefs.savePersonalApiKey(personalApiKey)
+        }
+        val updatedConfig = prefs.load()
+        _uiState.update {
+            it.copy(
+                engineConfig = updatedConfig,
+                isFirebaseReady = repository.isFirebaseReady(appContext),
+                showEngineSettingsDialog = false
+            )
+        }
+    }
+
+    fun dismissFallbackNotice() {
+        _uiState.update { it.copy(fallbackNoticeAr = null) }
+    }
+
     fun analyzeFromUri(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        initializeSettings(appContext)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -95,6 +153,8 @@ class AtelierViewModel(
                     isInTutorialMode = false,
                     isInteractiveLoomisGuide = false,
                     analysisState = AnalysisUiState.Analyzing,
+                    activeEngineBadgeAr = null,
+                    fallbackNoticeAr = null,
                     selectedLandmarkId = null,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
@@ -102,9 +162,9 @@ class AtelierViewModel(
                 )
             }
             try {
-                val bitmap = BitmapUtils.loadBitmapFromUri(context.applicationContext, uri)
+                val bitmap = BitmapUtils.loadBitmapFromUri(appContext, uri)
                 _uiState.update { it.copy(activeBitmap = bitmap) }
-                runAnalysis(bitmap)
+                runAnalysis(appContext, bitmap)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -121,6 +181,8 @@ class AtelierViewModel(
     }
 
     fun analyzeSample(context: Context, sample: StudioSamplePortrait) {
+        val appContext = context.applicationContext
+        initializeSettings(appContext)
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -129,6 +191,8 @@ class AtelierViewModel(
                     isInTutorialMode = false,
                     isInteractiveLoomisGuide = false,
                     analysisState = AnalysisUiState.Analyzing,
+                    activeEngineBadgeAr = null,
+                    fallbackNoticeAr = null,
                     selectedLandmarkId = null,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
@@ -136,9 +200,9 @@ class AtelierViewModel(
                 )
             }
             try {
-                val bitmap = BitmapUtils.loadBitmapFromDrawable(context.applicationContext, sample.drawableRes)
+                val bitmap = BitmapUtils.loadBitmapFromDrawable(appContext, sample.drawableRes)
                 _uiState.update { it.copy(activeBitmap = bitmap) }
-                runAnalysis(bitmap)
+                runAnalysis(appContext, bitmap)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -154,22 +218,37 @@ class AtelierViewModel(
         }
     }
 
-    fun retryAnalysis() {
+    fun retryAnalysis(context: Context) {
+        val appContext = context.applicationContext
         val bitmap = _uiState.value.activeBitmap ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(analysisState = AnalysisUiState.Analyzing) }
-            runAnalysis(bitmap)
+            _uiState.update {
+                it.copy(
+                    analysisState = AnalysisUiState.Analyzing,
+                    isInteractiveLoomisGuide = false,
+                    fallbackNoticeAr = null
+                )
+            }
+            runAnalysis(appContext, bitmap)
         }
     }
 
-    private suspend fun runAnalysis(bitmap: Bitmap) {
+    private suspend fun runAnalysis(context: Context, bitmap: Bitmap) {
         try {
-            val result = withTimeout(60_000L) {
-                repository.analyzePortrait(bitmap)
+            val config = _uiState.value.engineConfig
+            val outcome = withTimeout(60_000L) {
+                repository.analyzePortrait(
+                    context = context,
+                    bitmap = bitmap,
+                    config = config
+                )
             }
+            val result = outcome.result
             _uiState.update {
                 it.copy(
                     analysisState = AnalysisUiState.Success(result),
+                    activeEngineBadgeAr = outcome.engineBadgeAr,
+                    fallbackNoticeAr = outcome.fallbackNoticeAr,
                     currentStepIndex = 0,
                     selectedLandmarkId = result.landmarks.firstOrNull { lm -> lm.id == "glabella" }?.id,
                     loomisGuideState = LoomisGuideState.fromAnalysis(result),
@@ -181,7 +260,7 @@ class AtelierViewModel(
             _uiState.update {
                 it.copy(
                     analysisState = AnalysisUiState.Error(
-                        "استغرق تحليل الصورة وقتاً أطول من المعتاد (60 ثانية). تحقق من الاتصال وحاول مجدداً."
+                        "استغرق تحليل الصورة وقتاً أطول من المعتاد (60 ثانية). تحقق من الاتصال أو اختر التحليل المحلي (ML Kit) من الإعدادات."
                     )
                 )
             }

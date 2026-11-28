@@ -1,0 +1,452 @@
+package com.example.data
+
+import android.graphics.Bitmap
+import android.graphics.PointF
+import com.example.model.DrawingStep
+import com.example.model.NormalizedPoint
+import com.example.model.PortraitAnalysisResult
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * 100% on-device portrait geometry analyzer powered by Google ML Kit Face Detection.
+ * Works completely offline with zero Firebase, App Check, or API key requirements.
+ */
+class OnDevicePortraitAnalyzer {
+
+    private val detectorOptions = FaceDetectorOptions.Builder()
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+        .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+        .setMinFaceSize(0.10f)
+        .build()
+
+    suspend fun analyze(bitmap: Bitmap): PortraitAnalysisResult {
+        val faces = detectFaces(bitmap)
+        val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+            ?: throw IllegalArgumentException(
+                "لم يتم العثور على وجه واضح عبر المحرك المحلي. اختر صورة بورتريه أقرب أو استخدم دليل لوميس اليدوي."
+            )
+
+        val imgW = bitmap.width.toFloat().coerceAtLeast(1f)
+        val imgH = bitmap.height.toFloat().coerceAtLeast(1f)
+        val aspectRatio = imgW / imgH
+
+        fun norm(p: PointF): NormalizedPoint = NormalizedPoint(p.x / imgW, p.y / imgH).clamped()
+        fun avgPoint(points: List<PointF>): NormalizedPoint? {
+            if (points.isEmpty()) return null
+            val mx = points.map { it.x }.average().toFloat()
+            val my = points.map { it.y }.average().toFloat()
+            return NormalizedPoint(mx / imgW, my / imgH).clamped()
+        }
+
+        val box = face.boundingBox
+        val boxLeft = box.left / imgW
+        val boxRight = box.right / imgW
+        val boxTop = box.top / imgH
+        val boxBottom = box.bottom / imgH
+        val boxW = (boxRight - boxLeft).coerceAtLeast(0.08f)
+        val boxH = (boxBottom - boxTop).coerceAtLeast(0.08f)
+        val boxCenterX = (boxLeft + boxRight) * 0.5f
+
+        val faceOval = face.getContour(FaceContour.FACE)?.points.orEmpty()
+
+        // Eyes: sort contours strictly by X so "viewerLeft" ALWAYS has smaller X than "viewerRight"
+        val eyeContours = listOfNotNull(
+            face.getContour(FaceContour.LEFT_EYE)?.points?.takeIf { it.isNotEmpty() },
+            face.getContour(FaceContour.RIGHT_EYE)?.points?.takeIf { it.isNotEmpty() }
+        ).sortedBy { pts -> pts.map { it.x }.average() }
+
+        val landmarkEyes = listOfNotNull(
+            face.getLandmark(FaceLandmark.LEFT_EYE)?.position,
+            face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+        ).sortedBy { it.x }
+
+        val leftEyeContour = eyeContours.getOrNull(0)
+        val rightEyeContour = eyeContours.getOrNull(1)
+
+        val leftEyeCenter = leftEyeContour?.let { avgPoint(it) }
+            ?: landmarkEyes.getOrNull(0)?.let(::norm)
+            ?: NormalizedPoint(boxCenterX - boxW * 0.21f, boxTop + boxH * 0.36f)
+        val rightEyeCenter = rightEyeContour?.let { avgPoint(it) }
+            ?: landmarkEyes.getOrNull(1)?.let(::norm)
+            ?: NormalizedPoint(boxCenterX + boxW * 0.21f, boxTop + boxH * 0.36f)
+
+        val leftEyeOuter = leftEyeContour?.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x - boxW * 0.09f, leftEyeCenter.y)
+        val leftEyeInner = leftEyeContour?.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x + boxW * 0.09f, leftEyeCenter.y)
+
+        val rightEyeInner = rightEyeContour?.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x - boxW * 0.09f, rightEyeCenter.y)
+        val rightEyeOuter = rightEyeContour?.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x + boxW * 0.09f, rightEyeCenter.y)
+
+        // Eyebrows: sort by X so viewer-left eyebrow is index 0
+        val browContours = listOfNotNull(
+            face.getContour(FaceContour.LEFT_EYEBROW_TOP)?.points?.takeIf { it.isNotEmpty() },
+            face.getContour(FaceContour.RIGHT_EYEBROW_TOP)?.points?.takeIf { it.isNotEmpty() }
+        ).sortedBy { pts -> pts.map { it.x }.average() }
+
+        val leftBrowPts = browContours.getOrNull(0)
+        val rightBrowPts = browContours.getOrNull(1)
+
+        val leftBrowOuter = leftBrowPts?.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(leftEyeOuter.x, leftEyeCenter.y - boxH * 0.09f)
+        val leftBrowInner = leftBrowPts?.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(leftEyeInner.x, leftEyeCenter.y - boxH * 0.10f)
+        val leftBrowArch = leftBrowPts?.minByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x, min(leftBrowOuter.y, leftBrowInner.y) - boxH * 0.02f)
+
+        val rightBrowInner = rightBrowPts?.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(rightEyeInner.x, rightEyeCenter.y - boxH * 0.10f)
+        val rightBrowOuter = rightBrowPts?.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(rightEyeOuter.x, rightEyeCenter.y - boxH * 0.09f)
+        val rightBrowArch = rightBrowPts?.minByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x, min(rightBrowOuter.y, rightBrowInner.y) - boxH * 0.02f)
+
+        val glabella = NormalizedPoint(
+            (leftBrowInner.x + rightBrowInner.x) * 0.5f,
+            (leftBrowInner.y + rightBrowInner.y) * 0.5f
+        ).clamped()
+
+        // Nose
+        val noseBridgePts = face.getContour(FaceContour.NOSE_BRIDGE)?.points.orEmpty()
+        val noseBottomPts = face.getContour(FaceContour.NOSE_BOTTOM)?.points.orEmpty()
+        val noseLandmark = face.getLandmark(FaceLandmark.NOSE_BASE)?.position?.let(::norm)
+
+        val noseBridge = noseBridgePts.firstOrNull()?.let(::norm)
+            ?: NormalizedPoint((leftEyeInner.x + rightEyeInner.x) * 0.5f, (leftEyeInner.y + rightEyeInner.y) * 0.5f)
+        val noseTip = noseBridgePts.lastOrNull()?.let(::norm)
+            ?: noseLandmark
+            ?: NormalizedPoint(glabella.x, glabella.y + boxH * 0.30f)
+        val noseBaseCenter = noseBottomPts.getOrNull(noseBottomPts.size / 2)?.let(::norm)
+            ?: noseLandmark
+            ?: NormalizedPoint(noseTip.x, noseTip.y + boxH * 0.05f)
+        val noseLeftWing = noseBottomPts.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(noseBaseCenter.x - boxW * 0.11f, noseBaseCenter.y - boxH * 0.015f)
+        val noseRightWing = noseBottomPts.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(noseBaseCenter.x + boxW * 0.11f, noseBaseCenter.y - boxH * 0.015f)
+
+        // Mouth
+        val upperLipPts = face.getContour(FaceContour.UPPER_LIP_TOP)?.points.orEmpty()
+        val lowerLipPts = face.getContour(FaceContour.LOWER_LIP_BOTTOM)?.points.orEmpty()
+        val allLipPts = upperLipPts + lowerLipPts
+        val mouthLandmarks = listOfNotNull(
+            face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position,
+            face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
+        ).sortedBy { it.x }
+
+        val mouthLeftCorner = allLipPts.minByOrNull { it.x }?.let(::norm)
+            ?: mouthLandmarks.getOrNull(0)?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x, noseBaseCenter.y + boxH * 0.16f)
+        val mouthRightCorner = allLipPts.maxByOrNull { it.x }?.let(::norm)
+            ?: mouthLandmarks.getOrNull(1)?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x, noseBaseCenter.y + boxH * 0.16f)
+        val upperLipCenter = upperLipPts.getOrNull(upperLipPts.size / 2)?.let(::norm)
+            ?: NormalizedPoint((mouthLeftCorner.x + mouthRightCorner.x) * 0.5f, (mouthLeftCorner.y + mouthRightCorner.y) * 0.5f - boxH * 0.025f)
+        val lowerLipCenter = lowerLipPts.getOrNull(lowerLipPts.size / 2)?.let(::norm)
+            ?: NormalizedPoint((mouthLeftCorner.x + mouthRightCorner.x) * 0.5f, (mouthLeftCorner.y + mouthRightCorner.y) * 0.5f + boxH * 0.04f)
+
+        // Chin, Hairline, Cranium top, Cheekbones, Jaw corners from ML Kit Face Oval Contour
+        val chinTip = faceOval.maxByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(noseBaseCenter.x, boxBottom)
+        val foreheadTop = faceOval.minByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(glabella.x, boxTop)
+
+        val midThirdH = (noseBaseCenter.y - glabella.y).coerceIn(boxH * 0.22f, boxH * 0.45f)
+        val hairlineCenter = NormalizedPoint(
+            x = (foreheadTop.x * 0.55f + glabella.x * 0.45f),
+            y = min(foreheadTop.y, glabella.y - midThirdH * 0.92f)
+        ).clamped()
+        val topOfHead = NormalizedPoint(
+            x = hairlineCenter.x,
+            y = (hairlineCenter.y - midThirdH * 0.52f).coerceAtLeast(0.02f)
+        ).clamped()
+
+        // Cheekbones (widest face-oval points around nose-bridge/tip height)
+        val cheekBand = faceOval.filter { p ->
+            val ny = p.y / imgH
+            ny in (noseBridge.y - boxH * 0.05f)..(noseBaseCenter.y + boxH * 0.06f)
+        }
+        val leftCheekbone = (cheekBand.minByOrNull { it.x } ?: faceOval.minByOrNull { it.x })?.let(::norm)
+            ?: NormalizedPoint(boxLeft, noseTip.y)
+        val rightCheekbone = (cheekBand.maxByOrNull { it.x } ?: faceOval.maxByOrNull { it.x })?.let(::norm)
+            ?: NormalizedPoint(boxRight, noseTip.y)
+
+        // Jaw corners (face-oval points around mouth level)
+        val jawBand = faceOval.filter { p ->
+            val ny = p.y / imgH
+            ny in (noseBaseCenter.y + boxH * 0.04f)..(lowerLipCenter.y + boxH * 0.14f)
+        }
+        val leftJawCorner = jawBand.minByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(leftCheekbone.x + boxW * 0.08f, mouthLeftCorner.y + boxH * 0.06f)
+        val rightJawCorner = jawBand.maxByOrNull { it.x }?.let(::norm)
+            ?: NormalizedPoint(rightCheekbone.x - boxW * 0.08f, mouthRightCorner.y + boxH * 0.06f)
+
+        // Real 3D Euler Angles from ML Kit
+        // Note: ML Kit headEulerAngleY > 0 means head turned toward viewer's left (subject's right).
+        // Invert sign so +yaw = facing viewer's right, -yaw = facing viewer's left (matching Loomis guide convention).
+        val yawDegrees = (-face.headEulerAngleY).coerceIn(-75f, 75f)
+        val pitchDegrees = face.headEulerAngleX.coerceIn(-40f, 40f)
+        val tiltDegrees = (-face.headEulerAngleZ).coerceIn(-35f, 35f)
+
+        // Compute geometrically accurate Loomis Cranial Sphere from topOfHead -> noseBaseCenter
+        val craniumSpanY = (noseBaseCenter.y - topOfHead.y).coerceIn(0.16f, 0.72f)
+        val sphereRadiusY = (craniumSpanY * 0.56f).coerceIn(0.09f, 0.40f)
+        // A true circle in pixel space has rx / ry = 1 / aspectRatio (adjusted slightly for skull width)
+        val faceWidthSpan = abs(rightCheekbone.x - leftCheekbone.x).coerceIn(0.12f, 0.80f)
+        val idealCircleRx = sphereRadiusY / aspectRatio
+        val sphereRadiusX = ((idealCircleRx * 0.65f) + (faceWidthSpan * 0.56f * 0.35f)).coerceIn(0.09f, 0.42f)
+
+        // Shift sphere center horizontally behind the face mask when turned in 3/4 or profile
+        val yawRad = Math.toRadians(yawDegrees.toDouble())
+        val sinYaw = sin(yawRad).toFloat()
+        val cosYaw = cos(yawRad).toFloat()
+        val sphereCenter = NormalizedPoint(
+            x = ((leftCheekbone.x + rightCheekbone.x) * 0.5f - sinYaw * sphereRadiusX * 0.16f),
+            y = (topOfHead.y + sphereRadiusY * 0.96f)
+        ).clamped()
+
+        val visibleSide = when {
+            abs(yawDegrees) < 12f -> "both"
+            yawDegrees > 0f -> "left"
+            else -> "right"
+        }
+
+        // Loomis 2/3 Side Plane Oval
+        val sideDir = if (yawDegrees >= 0f) -1f else 1f
+        val sidePlaneRadiusY = (sphereRadiusY * 0.667f).coerceIn(0.05f, 0.28f)
+        val sidePlaneRadiusX = if (abs(yawDegrees) < 12f) {
+            (sphereRadiusX * 0.12f).coerceIn(0.03f, 0.20f)
+        } else {
+            (sphereRadiusX * 0.667f * abs(sinYaw).coerceAtLeast(0.28f)).coerceIn(0.04f, 0.26f)
+        }
+        val sidePlaneCenter = NormalizedPoint(
+            x = sphereCenter.x + sideDir * sphereRadiusX * 0.74f * cosYaw.coerceAtLeast(0.12f),
+            y = glabella.y + sphereRadiusY * 0.08f
+        ).clamped()
+
+        // Ears from ML Kit landmarks or Loomis side-plane anchor
+        val earLandmarks = listOfNotNull(
+            face.getLandmark(FaceLandmark.LEFT_EAR)?.position?.let(::norm),
+            face.getLandmark(FaceLandmark.RIGHT_EAR)?.position?.let(::norm)
+        )
+        val chosenEar = when (visibleSide) {
+            "left" -> earLandmarks.minByOrNull { it.x }
+            "right" -> earLandmarks.maxByOrNull { it.x }
+            else -> earLandmarks.firstOrNull()
+        }
+        val earTop = NormalizedPoint(
+            x = chosenEar?.x ?: sidePlaneCenter.x,
+            y = glabella.y + sphereRadiusY * 0.08f
+        ).clamped()
+        val earBottom = NormalizedPoint(
+            x = chosenEar?.x ?: sidePlaneCenter.x,
+            y = noseBaseCenter.y + sphereRadiusY * 0.04f
+        ).clamped()
+
+        val landmarkMap = mapOf(
+            "topOfHead" to topOfHead,
+            "hairlineCenter" to hairlineCenter,
+            "glabella" to glabella,
+            "leftBrowInner" to leftBrowInner,
+            "leftBrowArch" to leftBrowArch,
+            "leftBrowOuter" to leftBrowOuter,
+            "rightBrowInner" to rightBrowInner,
+            "rightBrowArch" to rightBrowArch,
+            "rightBrowOuter" to rightBrowOuter,
+            "leftEyeOuter" to leftEyeOuter,
+            "leftEyeCenter" to leftEyeCenter,
+            "leftEyeInner" to leftEyeInner,
+            "rightEyeInner" to rightEyeInner,
+            "rightEyeCenter" to rightEyeCenter,
+            "rightEyeOuter" to rightEyeOuter,
+            "noseBridge" to noseBridge,
+            "noseTip" to noseTip,
+            "noseBaseCenter" to noseBaseCenter,
+            "noseLeftWing" to noseLeftWing,
+            "noseRightWing" to noseRightWing,
+            "mouthLeftCorner" to mouthLeftCorner,
+            "mouthRightCorner" to mouthRightCorner,
+            "upperLipCenter" to upperLipCenter,
+            "lowerLipCenter" to lowerLipCenter,
+            "chinTip" to chinTip,
+            "leftCheekbone" to leftCheekbone,
+            "rightCheekbone" to rightCheekbone,
+            "leftJawCorner" to leftJawCorner,
+            "rightJawCorner" to rightJawCorner,
+            "earTop" to earTop,
+            "earBottom" to earBottom
+        )
+
+        // Pedagogical Arabic classifications derived from real geometry
+        val poseLabelAr = when {
+            abs(yawDegrees) < 12f -> "وضعية أمامية مباشرة"
+            yawDegrees in 12f..55f -> "زاوية ثلاثة أرباع نحو اليمين"
+            yawDegrees in -55f..-12f -> "زاوية ثلاثة أرباع نحو اليسار"
+            yawDegrees > 55f -> "بروفيل جانبي نحو اليمين"
+            else -> "بروفيل جانبي نحو اليسار"
+        }
+
+        val faceHeightPx = hypot(
+            (chinTip.x - hairlineCenter.x) * aspectRatio,
+            (chinTip.y - hairlineCenter.y)
+        ).coerceAtLeast(0.05f)
+        val cheekWidthPx = abs(rightCheekbone.x - leftCheekbone.x) * aspectRatio
+        val jawWidthPx = abs(rightJawCorner.x - leftJawCorner.x) * aspectRatio
+        val whRatio = cheekWidthPx / faceHeightPx
+        val jawRatio = jawWidthPx / cheekWidthPx.coerceAtLeast(0.01f)
+
+        val faceShapeAr = when {
+            whRatio > 0.84f && jawRatio > 0.82f -> "مربع منحوت"
+            whRatio > 0.84f -> "مستدير ممتلئ"
+            jawRatio < 0.72f -> "مثلثي / قلبي"
+            whRatio < 0.66f -> "مستطيل طولي"
+            else -> "بيضاوي متوازن"
+        }
+
+        val lightingDirectionAr = "تحليل هندسي محلي (ML Kit)"
+        val yawStr = String.format(Locale.US, "%+.0f°", yawDegrees)
+        val tiltStr = String.format(Locale.US, "%+.0f°", tiltDegrees)
+        val simplificationSummaryAr =
+            "بورتريه في $poseLabelAr (دوران $yawStr وميل $tiltStr) بشكل وجه $faceShapeAr. ابدأ بالكرة القحفية للوميس وقصّ المستوى الجانبي المتناسب مع زاوية الرأس قبل إسقاط الأثلاث الأفقية وبناء كتلة الفك."
+
+        val tailoredSteps = buildLocalTailoredSteps(
+            poseLabelAr = poseLabelAr,
+            faceShapeAr = faceShapeAr,
+            yawDegrees = yawDegrees,
+            tiltDegrees = tiltDegrees
+        )
+
+        return PortraitGeometryBuilder.buildResult(
+            poseLabelAr = poseLabelAr,
+            faceShapeAr = faceShapeAr,
+            lightingDirectionAr = lightingDirectionAr,
+            simplificationSummaryAr = simplificationSummaryAr,
+            yawDegrees = yawDegrees,
+            pitchDegrees = pitchDegrees,
+            aiTiltDegrees = tiltDegrees,
+            visibleSide = visibleSide,
+            sphereCenter = sphereCenter,
+            sphereRadiusX = sphereRadiusX,
+            sphereRadiusY = sphereRadiusY,
+            sidePlaneCenter = sidePlaneCenter,
+            sidePlaneRadiusX = sidePlaneRadiusX,
+            sidePlaneRadiusY = sidePlaneRadiusY,
+            pts = landmarkMap,
+            rawSteps = tailoredSteps,
+            imageAspectRatio = aspectRatio
+        )
+    }
+
+    private fun buildLocalTailoredSteps(
+        poseLabelAr: String,
+        faceShapeAr: String,
+        yawDegrees: Float,
+        tiltDegrees: Float
+    ): List<DrawingStep> {
+        val isFront = abs(yawDegrees) < 12f
+        val sideCue = if (isFront) {
+            "لأن الوضعية أمامية، قُصّ شريحتين متناظرتين رفيعتين على الصدغين الأيمن والأيسر بثلثي قطر الكرة."
+        } else {
+            val sideName = if (yawDegrees > 0f) "الأيسر" else "الأيمن"
+            "ارسم البيضاوي الجانبي المقصوص في الجانب $sideName للجمجمة بمقدار ثلثي نصف قطر الكرة لتحديد الصدغ وموضع الأذن."
+        }
+
+        return listOf(
+            DrawingStep(
+                stepNumber = 1,
+                titleAr = "رسم الكرة القحفية",
+                instructionAr = "ابدأ برسم الكرة القحفية الأساسية بخط خفيف بحيث تغطي أعلى الجمجمة حتى مستوى قاعدة الأنف تقريباً مع مراعاة ميل الرأس (${String.format(Locale.US, "%+.0f°", tiltDegrees)}).",
+                keyTipAr = "لا تضغط بالقلم في هذه المرحلة؛ الكرة هي الهيكل الحجمي للرأس بأكمله وليست حدود الوجه فقط.",
+                coordinateCue = "",
+                visualStage = 1
+            ),
+            DrawingStep(
+                stepNumber = 2,
+                titleAr = "قصّ المستوى الجانبي ومحور الوجه",
+                instructionAr = "$sideCue ثم مرّر المحور المركزي العمودي للوجه بما يطابق $poseLabelAr.",
+                keyTipAr = "تقاطع خط الحاجب مع المحور المركزي (القطب) يحدد فوراً اتجاه النظر ثلاثي الأبعاد.",
+                coordinateCue = "",
+                visualStage = 2
+            ),
+            DrawingStep(
+                stepNumber = 3,
+                titleAr = "تقسيم الأثلاث الأفقية للوجه",
+                instructionAr = "قسّم الواجهة إلى ثلاثة أثلاث متقاربة: منبت الشعر ← خط الحاجب ← قاعدة الأنف ← طرف الذقن بموازاة ميل العينين.",
+                keyTipAr = "حافظ على توازي الخطوط الأفقية الأربعة مع زاوية ميل الرأس لتجنّب اعوجاج الملامح.",
+                coordinateCue = "",
+                visualStage = 3
+            ),
+            DrawingStep(
+                stepNumber = 4,
+                titleAr = "بناء الفك وموضع الأذن",
+                instructionAr = "أنزل خطي الفك من الصدغين نحو زاويتي الفك ثم إلى طرف الذقن بما يعكس شكل الوجه ($faceShapeAr)، وثبّت الأذن بين خط الحاجب وقاعدة الأنف.",
+                keyTipAr = "زاوية انكسار الفك تقع غالباً عند مستوى الفم، وتغييرها يغيّر شبه البورتريه بالكامل.",
+                coordinateCue = "",
+                visualStage = 4
+            ),
+            DrawingStep(
+                stepNumber = 5,
+                titleAr = "تموضع محاجر العينين والحاجبين",
+                instructionAr = "حدد تجويف العينين أسفل خط الحاجب مباشرة، وقِس المسافة بين الزاويتين الداخليتين للعينين بمقدار عرض عين واحدة.",
+                keyTipAr = "ارسم محجر العين ككتلة مظلّلة خفيفة قبل رسم الجفون والحدقة لتحصل على عمق تشريحي.",
+                coordinateCue = "",
+                visualStage = 5
+            ),
+            DrawingStep(
+                stepNumber = 6,
+                titleAr = "تبسيط منشور الأنف وكتلة الفم",
+                instructionAr = "ابنِ الأنف كمنشور هندسي له سطح علوي وسطحان جانبيان وقاعدة سفلية، ثم ارسم خط الفم في الثلث العلوي بين الأنف والذقن.",
+                keyTipAr = "استعن بخطوط الشاقول: جناحا الأنف يحاذيان الزاويتين الداخليتين للعينين، وزاويتا الفم تحاذيان مركزي البؤبؤين.",
+                coordinateCue = "",
+                visualStage = 6
+            ),
+            DrawingStep(
+                stepNumber = 7,
+                titleAr = "مستويات أسارو والضوء والظل",
+                instructionAr = "افصل السطوح المواجهة للضوء عن سطوح الظل (أسفل الحاجبين، جانب الأنف، أسفل الشفة السفلى، وحد الفك) بتظليل متدرج.",
+                keyTipAr = "وحّد درجات الظل أولاً في طبقة واحدة متجانسة قبل إبراز اللمعات والتفاصيل الدقيقة.",
+                coordinateCue = "",
+                visualStage = 7
+            )
+        )
+    }
+
+    private suspend fun detectFaces(bitmap: Bitmap): List<Face> =
+        suspendCancellableCoroutine { continuation ->
+            val detector = FaceDetection.getClient(detectorOptions)
+            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            detector.process(inputImage)
+                .addOnSuccessListener { faces ->
+                    detector.close()
+                    if (continuation.isActive) {
+                        continuation.resume(faces)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    detector.close()
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(error)
+                    }
+                }
+            continuation.invokeOnCancellation {
+                detector.close()
+            }
+        }
+}

@@ -27,12 +27,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.example.firebase.configureAppCheck
 import com.example.model.DrawingMethod
 import com.example.ui.AtelierViewModel
+import com.example.ui.components.AnalysisSettingsDialog
 import com.example.ui.components.MethodsAcademyPanel
 import com.example.ui.screens.HomeUploadScreen
 import com.example.ui.screens.LoomisTutorialScreen
@@ -53,6 +55,10 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val atelierViewModel: AtelierViewModel = viewModel()
                 val uiState by atelierViewModel.uiState.collectAsStateWithLifecycle()
+
+                LaunchedEffect(Unit) {
+                    atelierViewModel.initializeSettings(context)
+                }
 
                 // Zero-permission Android Photo Picker (Google Play compliant)
                 val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -89,12 +95,15 @@ class MainActivity : ComponentActivity() {
                     !uiState.isInWorkspace -> {
                         HomeUploadScreen(
                             samples = uiState.studioSamples,
+                            engineMode = uiState.engineConfig.mode,
+                            hasPersonalApiKey = uiState.engineConfig.personalApiKey.isNotBlank(),
                             onPickImageClick = launchPhotoPicker,
                             onSampleSelected = { sample ->
                                 atelierViewModel.analyzeSample(context, sample)
                             },
                             onOpenTutorialMode = atelierViewModel::openTutorialMode,
-                            onMethodSelected = atelierViewModel::openMethodGuide
+                            onMethodSelected = atelierViewModel::openMethodGuide,
+                            onOpenEngineSettings = atelierViewModel::openEngineSettings
                         )
                     }
                     else -> {
@@ -102,7 +111,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             onBackHome = atelierViewModel::returnToHome,
                             onPickNewPhoto = launchPhotoPicker,
-                            onRetryAnalysis = atelierViewModel::retryAnalysis,
+                            onRetryAnalysis = { atelierViewModel.retryAnalysis(context) },
                             onSelectMethod = atelierViewModel::selectMethod,
                             onSelectTab = atelierViewModel::selectTab,
                             onOpacityChange = atelierViewModel::updatePhotoOpacity,
@@ -121,9 +130,21 @@ class MainActivity : ComponentActivity() {
                             onToggleInteractiveLoomisGuide = atelierViewModel::toggleInteractiveLoomisGuide,
                             onUpdateLoomisGuide = atelierViewModel::updateLoomisGuideState,
                             onResetLoomisGuide = atelierViewModel::resetLoomisGuideToAnalysis,
-                            onOpenTutorialMode = atelierViewModel::openTutorialMode
+                            onOpenTutorialMode = atelierViewModel::openTutorialMode,
+                            onOpenEngineSettings = atelierViewModel::openEngineSettings
                         )
                     }
+                }
+
+                if (uiState.showEngineSettingsDialog) {
+                    AnalysisSettingsDialog(
+                        currentConfig = uiState.engineConfig,
+                        isFirebaseReady = uiState.isFirebaseReady,
+                        onDismiss = atelierViewModel::closeEngineSettings,
+                        onSave = { mode, apiKey ->
+                            atelierViewModel.saveEngineSettings(context, mode, apiKey)
+                        }
+                    )
                 }
             }
         }

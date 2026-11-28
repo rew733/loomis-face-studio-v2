@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -120,7 +121,8 @@ fun StudioWorkspaceScreen(
     onToggleInteractiveLoomisGuide: () -> Unit,
     onUpdateLoomisGuide: (LoomisGuideState) -> Unit,
     onResetLoomisGuide: () -> Unit,
-    onOpenTutorialMode: () -> Unit
+    onOpenTutorialMode: () -> Unit,
+    onOpenEngineSettings: () -> Unit
 ) {
     BackHandler(onBack = onBackHome)
 
@@ -154,8 +156,9 @@ fun StudioWorkspaceScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (analysisResult != null) {
+                            val badge = uiState.activeEngineBadgeAr?.let { " • $it" }.orEmpty()
                             Text(
-                                text = "${analysisResult.poseLabelAr} • ${analysisResult.faceShapeAr}",
+                                text = "${analysisResult.poseLabelAr}$badge",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -165,6 +168,15 @@ fun StudioWorkspaceScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenEngineSettings,
+                        modifier = Modifier.testTag("workspace_engine_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "إعدادات محرك التحليل"
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onPickNewPhoto,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -286,7 +298,8 @@ fun StudioWorkspaceScreen(
                             canUseManualGuide = bitmap != null,
                             onRetry = onRetryAnalysis,
                             onPickAnother = onPickNewPhoto,
-                            onUseManualGuide = onToggleInteractiveLoomisGuide
+                            onUseManualGuide = onToggleInteractiveLoomisGuide,
+                            onOpenEngineSettings = onOpenEngineSettings
                         )
                     }
                 }
@@ -1119,7 +1132,8 @@ private fun ErrorAnalysisState(
     canUseManualGuide: Boolean,
     onRetry: () -> Unit,
     onPickAnother: () -> Unit,
-    onUseManualGuide: () -> Unit
+    onUseManualGuide: () -> Unit,
+    onOpenEngineSettings: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1138,7 +1152,7 @@ private fun ErrorAnalysisState(
                     .fillMaxWidth()
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
                     shape = CircleShape,
@@ -1188,6 +1202,17 @@ private fun ErrorAnalysisState(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.error_retry))
                     }
+                }
+                OutlinedButton(
+                    onClick = onOpenEngineSettings,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("error_open_engine_settings_button")
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("تبديل محرك التحليل (ML Kit / مفتاح Gemini)")
                 }
                 if (canUseManualGuide) {
                     FilledTonalButton(
