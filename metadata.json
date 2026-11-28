@@ -1,0 +1,6 @@
+{
+  "name": "مرسم لوميس",
+  "description": "تطبيق تعليم رسم البورتريه وتحليل الصور بطريقة لوميس وطرق البناء الهندسي مع قياسات وإحداثيات فعلية وشرح خطوة بخطوة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

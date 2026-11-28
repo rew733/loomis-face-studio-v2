@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">مرسم لوميس</string>
+    <string name="app_subtitle">مختبر تحليل ورسم البورتريه الهندسي</string>
+    <string name="upload_portrait_cta">ارفع صورة للتحليل</string>
+    <string name="upload_portrait_subtitle">اختر صورة بورتريه واضحة من معرض الصور</string>
+    <string name="try_studio_samples">أو جرّب صور المرسم المرجعية</string>
+    <string name="sample_three_quarter_title">بورتريه ثلاثة أرباع</string>
+    <string name="sample_three_quarter_desc">مثالي لتعلم قص المستوى الجانبي بطريقة لوميس</string>
+    <string name="sample_front_title">بورتريه أمامي متوازن</string>
+    <string name="sample_front_desc">مثالي لقياس الأثلاث وتناظر الملامح</string>
+    <string name="analyzing_title">جارٍ تحليل هندسة الوجه…</string>
+    <string name="analyzing_subtitle">استخراج كرة لوميس، الإحداثيات الفعلية، وخطوات الرسم المخصصة</string>
+    <string name="error_retry">إعادة التحليل</string>
+    <string name="change_photo">صورة جديدة</string>
+    <string name="nav_canvas">التحليل</string>
+    <string name="nav_steps">خطوة بخطوة</string>
+    <string name="nav_measurements">الإحداثيات</string>
+    <string name="nav_academy">طرق الرسم</string>
+    <string name="photo_opacity_label">شفافية الصورة</string>
+    <string name="practice_sketch_on">وضع الرسم التفاعلي</string>
+    <string name="practice_sketch_off">وضع التكبير والفحص</string>
+    <string name="undo_stroke">تراجع</string>
+    <string name="clear_sketch">مسح</string>
+    <string name="reset_zoom">إعادة ضبط العرض</string>
+    <string name="step_previous">السابق</string>
+    <string name="step_next">الخطوة التالية</string>
+    <string name="step_completed">أتممت الرسم!</string>
+    <string name="landmark_tap_hint">اضغط على أي نقطة ملمح لعرض إحداثياتها الدقيقة</string>
+    <string name="cd_upload_icon">اختيار صورة من المعرض</string>
+    <string name="cd_portrait_preview">معاينة البورتريه المرجعي</string>
+    <string name="cd_reset_view">إعادة ضبط التكبير والموضع</string>
+    <string name="cd_undo">تراجع عن آخر خط</string>
+    <string name="cd_clear">مسح خطوط التدريب</string>
+    <string name="cd_back">رجوع</string>
+</resources>
