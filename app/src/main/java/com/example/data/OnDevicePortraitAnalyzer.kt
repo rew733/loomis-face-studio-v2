@@ -90,11 +90,19 @@ class OnDevicePortraitAnalyzer {
             ?: NormalizedPoint(leftEyeCenter.x - boxW * 0.09f, leftEyeCenter.y)
         val leftEyeInner = leftEyeContour?.maxByOrNull { it.x }?.let(::norm)
             ?: NormalizedPoint(leftEyeCenter.x + boxW * 0.09f, leftEyeCenter.y)
+        val leftEyeUpperLid = leftEyeContour?.minByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x, leftEyeCenter.y - boxH * 0.022f)
+        val leftEyeLowerLid = leftEyeContour?.maxByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(leftEyeCenter.x, leftEyeCenter.y + boxH * 0.022f)
 
         val rightEyeInner = rightEyeContour?.minByOrNull { it.x }?.let(::norm)
             ?: NormalizedPoint(rightEyeCenter.x - boxW * 0.09f, rightEyeCenter.y)
         val rightEyeOuter = rightEyeContour?.maxByOrNull { it.x }?.let(::norm)
             ?: NormalizedPoint(rightEyeCenter.x + boxW * 0.09f, rightEyeCenter.y)
+        val rightEyeUpperLid = rightEyeContour?.minByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x, rightEyeCenter.y - boxH * 0.022f)
+        val rightEyeLowerLid = rightEyeContour?.maxByOrNull { it.y }?.let(::norm)
+            ?: NormalizedPoint(rightEyeCenter.x, rightEyeCenter.y + boxH * 0.022f)
 
         // Eyebrows: sort by X so viewer-left eyebrow is index 0
         val browContours = listOfNotNull(
@@ -102,8 +110,15 @@ class OnDevicePortraitAnalyzer {
             face.getContour(FaceContour.RIGHT_EYEBROW_TOP)?.points?.takeIf { it.isNotEmpty() }
         ).sortedBy { pts -> pts.map { it.x }.average() }
 
+        val browBottomContours = listOfNotNull(
+            face.getContour(FaceContour.LEFT_EYEBROW_BOTTOM)?.points?.takeIf { it.isNotEmpty() },
+            face.getContour(FaceContour.RIGHT_EYEBROW_BOTTOM)?.points?.takeIf { it.isNotEmpty() }
+        ).sortedBy { pts -> pts.map { it.x }.average() }
+
         val leftBrowPts = browContours.getOrNull(0)
         val rightBrowPts = browContours.getOrNull(1)
+        val leftBrowBotPts = browBottomContours.getOrNull(0)
+        val rightBrowBotPts = browBottomContours.getOrNull(1)
 
         val leftBrowOuter = leftBrowPts?.minByOrNull { it.x }?.let(::norm)
             ?: NormalizedPoint(leftEyeOuter.x, leftEyeCenter.y - boxH * 0.09f)
@@ -111,6 +126,8 @@ class OnDevicePortraitAnalyzer {
             ?: NormalizedPoint(leftEyeInner.x, leftEyeCenter.y - boxH * 0.10f)
         val leftBrowArch = leftBrowPts?.minByOrNull { it.y }?.let(::norm)
             ?: NormalizedPoint(leftEyeCenter.x, min(leftBrowOuter.y, leftBrowInner.y) - boxH * 0.02f)
+        val leftBrowBottom = leftBrowBotPts?.getOrNull(leftBrowBotPts.size / 2)?.let(::norm)
+            ?: NormalizedPoint(leftBrowArch.x, leftBrowArch.y + boxH * 0.018f)
 
         val rightBrowInner = rightBrowPts?.minByOrNull { it.x }?.let(::norm)
             ?: NormalizedPoint(rightEyeInner.x, rightEyeCenter.y - boxH * 0.10f)
@@ -118,6 +135,8 @@ class OnDevicePortraitAnalyzer {
             ?: NormalizedPoint(rightEyeOuter.x, rightEyeCenter.y - boxH * 0.09f)
         val rightBrowArch = rightBrowPts?.minByOrNull { it.y }?.let(::norm)
             ?: NormalizedPoint(rightEyeCenter.x, min(rightBrowOuter.y, rightBrowInner.y) - boxH * 0.02f)
+        val rightBrowBottom = rightBrowBotPts?.getOrNull(rightBrowBotPts.size / 2)?.let(::norm)
+            ?: NormalizedPoint(rightBrowArch.x, rightBrowArch.y + boxH * 0.018f)
 
         val glabella = NormalizedPoint(
             (leftBrowInner.x + rightBrowInner.x) * 0.5f,
@@ -144,6 +163,8 @@ class OnDevicePortraitAnalyzer {
 
         // Mouth
         val upperLipPts = face.getContour(FaceContour.UPPER_LIP_TOP)?.points.orEmpty()
+        val upperLipBottomPts = face.getContour(FaceContour.UPPER_LIP_BOTTOM)?.points.orEmpty()
+        val lowerLipTopPts = face.getContour(FaceContour.LOWER_LIP_TOP)?.points.orEmpty()
         val lowerLipPts = face.getContour(FaceContour.LOWER_LIP_BOTTOM)?.points.orEmpty()
         val allLipPts = upperLipPts + lowerLipPts
         val mouthLandmarks = listOfNotNull(
@@ -161,6 +182,20 @@ class OnDevicePortraitAnalyzer {
             ?: NormalizedPoint((mouthLeftCorner.x + mouthRightCorner.x) * 0.5f, (mouthLeftCorner.y + mouthRightCorner.y) * 0.5f - boxH * 0.025f)
         val lowerLipCenter = lowerLipPts.getOrNull(lowerLipPts.size / 2)?.let(::norm)
             ?: NormalizedPoint((mouthLeftCorner.x + mouthRightCorner.x) * 0.5f, (mouthLeftCorner.y + mouthRightCorner.y) * 0.5f + boxH * 0.04f)
+        val seamUpper = upperLipBottomPts.getOrNull(upperLipBottomPts.size / 2)?.let(::norm)
+        val seamLower = lowerLipTopPts.getOrNull(lowerLipTopPts.size / 2)?.let(::norm)
+        val mouthCenterLine = when {
+            seamUpper != null && seamLower != null -> NormalizedPoint(
+                (seamUpper.x + seamLower.x) * 0.5f,
+                (seamUpper.y + seamLower.y) * 0.5f
+            ).clamped()
+            seamUpper != null -> seamUpper
+            seamLower != null -> seamLower
+            else -> NormalizedPoint(
+                (upperLipCenter.x + lowerLipCenter.x) * 0.5f,
+                (upperLipCenter.y + lowerLipCenter.y) * 0.5f
+            ).clamped()
+        }
 
         // Real 3D Euler Angles from ML Kit
         // Note: ML Kit headEulerAngleY > 0 means head turned toward viewer's left (subject's right).
@@ -241,6 +276,39 @@ class OnDevicePortraitAnalyzer {
         val rightJawCorner = jawBand.maxByOrNull { p ->
             (p.x - glabPxX) * ux + (p.y - glabPxY) * uy
         }?.let(::norm) ?: NormalizedPoint(rightCheekbone.x - boxW * 0.08f, mouthRightCorner.y + boxH * 0.06f)
+
+        // Actual cheek / temple / jaw face-oval edge at the exact tilted height of eyes, nose, and mouth
+        fun findActualFaceEdgeAtLevel(reference: NormalizedPoint, isLeftSide: Boolean, fallback: NormalizedPoint): NormalizedPoint {
+            if (faceOval.size < 6) return fallback
+            val targetV = projectAlongV(glabella, reference)
+            val sidePts = faceOval.map { pt ->
+                val relX = pt.x - glabPxX
+                val relY = pt.y - glabPxY
+                Triple(pt, relX * ux + relY * uy, relX * vx + relY * vy)
+            }.filter { (_, u, _) ->
+                if (isLeftSide) u < -eyeDistPx * 0.25f else u > eyeDistPx * 0.25f
+            }
+            if (sidePts.isEmpty()) return fallback
+            val bandHalf = (eyeDistPx * 0.35f).coerceAtLeast(12f)
+            val nearBand = sidePts.filter { (_, _, v) -> abs(v - targetV) <= bandHalf }
+            val chosen = if (nearBand.isNotEmpty()) {
+                if (isLeftSide) nearBand.minByOrNull { it.second } else nearBand.maxByOrNull { it.second }
+            } else {
+                sidePts.minByOrNull { abs(it.third - targetV) }
+            } ?: return fallback
+            // Project onto the exact tilted horizontal line passing through the reference point
+            val chosenU = chosen.second
+            val edgePxX = glabPxX + ux * chosenU + vx * targetV
+            val edgePxY = glabPxY + uy * chosenU + vy * targetV
+            return fromPx(edgePxX, edgePxY)
+        }
+
+        val leftFaceEdgeAtEye = findActualFaceEdgeAtLevel(leftEyeOuter, isLeftSide = true, fallback = NormalizedPoint(leftCheekbone.x, leftEyeOuter.y))
+        val rightFaceEdgeAtEye = findActualFaceEdgeAtLevel(rightEyeOuter, isLeftSide = false, fallback = NormalizedPoint(rightCheekbone.x, rightEyeOuter.y))
+        val leftFaceEdgeAtNose = findActualFaceEdgeAtLevel(noseLeftWing, isLeftSide = true, fallback = NormalizedPoint(leftCheekbone.x, noseLeftWing.y))
+        val rightFaceEdgeAtNose = findActualFaceEdgeAtLevel(noseRightWing, isLeftSide = false, fallback = NormalizedPoint(rightCheekbone.x, noseRightWing.y))
+        val leftFaceEdgeAtMouth = findActualFaceEdgeAtLevel(mouthLeftCorner, isLeftSide = true, fallback = NormalizedPoint(leftJawCorner.x, mouthLeftCorner.y))
+        val rightFaceEdgeAtMouth = findActualFaceEdgeAtLevel(mouthRightCorner, isLeftSide = false, fallback = NormalizedPoint(rightJawCorner.x, mouthRightCorner.y))
 
         // Classical Andrew Loomis Cranial Sphere tightly fitted in the tilted head frame:
         // - Middle third = brow (glabella) to nose base along vAxis
@@ -354,7 +422,20 @@ class OnDevicePortraitAnalyzer {
             "leftJawCorner" to leftJawCorner,
             "rightJawCorner" to rightJawCorner,
             "earTop" to earTop,
-            "earBottom" to earBottom
+            "earBottom" to earBottom,
+            "leftEyeUpperLid" to leftEyeUpperLid,
+            "leftEyeLowerLid" to leftEyeLowerLid,
+            "rightEyeUpperLid" to rightEyeUpperLid,
+            "rightEyeLowerLid" to rightEyeLowerLid,
+            "leftBrowBottom" to leftBrowBottom,
+            "rightBrowBottom" to rightBrowBottom,
+            "mouthCenterLine" to mouthCenterLine,
+            "leftFaceEdgeAtEye" to leftFaceEdgeAtEye,
+            "rightFaceEdgeAtEye" to rightFaceEdgeAtEye,
+            "leftFaceEdgeAtNose" to leftFaceEdgeAtNose,
+            "rightFaceEdgeAtNose" to rightFaceEdgeAtNose,
+            "leftFaceEdgeAtMouth" to leftFaceEdgeAtMouth,
+            "rightFaceEdgeAtMouth" to rightFaceEdgeAtMouth
         )
 
         // Pedagogical Arabic classifications derived from real geometry

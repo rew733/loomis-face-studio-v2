@@ -186,13 +186,42 @@ object PortraitGeometryBuilder {
             LandmarkPoint("earBottom", "شحمة الأذن", LandmarkCategory.CONTOUR, earBottom, "تتوازى مع خط قاعدة الأنف.")
         )
 
+        val leftEyeSpan = hypot((leftEyeInner.x - leftEyeOuter.x) * imageAspectRatio, leftEyeInner.y - leftEyeOuter.y).coerceAtLeast(0.03f)
+        val rightEyeSpan = hypot((rightEyeOuter.x - rightEyeInner.x) * imageAspectRatio, rightEyeOuter.y - rightEyeInner.y).coerceAtLeast(0.03f)
+        val leftEyeUpperLid = pt("leftEyeUpperLid", NormalizedPoint(leftEyeCenter.x, leftEyeCenter.y - leftEyeSpan * 0.22f))
+        val leftEyeLowerLid = pt("leftEyeLowerLid", NormalizedPoint(leftEyeCenter.x, leftEyeCenter.y + leftEyeSpan * 0.20f))
+        val rightEyeUpperLid = pt("rightEyeUpperLid", NormalizedPoint(rightEyeCenter.x, rightEyeCenter.y - rightEyeSpan * 0.22f))
+        val rightEyeLowerLid = pt("rightEyeLowerLid", NormalizedPoint(rightEyeCenter.x, rightEyeCenter.y + rightEyeSpan * 0.20f))
+        val leftBrowBottom = pt("leftBrowBottom", NormalizedPoint(leftBrowArch.x, leftBrowArch.y + leftEyeSpan * 0.14f))
+        val rightBrowBottom = pt("rightBrowBottom", NormalizedPoint(rightBrowArch.x, rightBrowArch.y + rightEyeSpan * 0.14f))
+        val mouthCenterLine = pt("mouthCenterLine", NormalizedPoint((upperLip.x + lowerLip.x) * 0.5f, (upperLip.y + lowerLip.y) * 0.5f))
+        val leftFaceEdgeAtEye = pt("leftFaceEdgeAtEye", NormalizedPoint(leftCheek.x, leftEyeOuter.y))
+        val rightFaceEdgeAtEye = pt("rightFaceEdgeAtEye", NormalizedPoint(rightCheek.x, rightEyeOuter.y))
+        val leftFaceEdgeAtNose = pt("leftFaceEdgeAtNose", NormalizedPoint(leftCheek.x, noseLeftWing.y))
+        val rightFaceEdgeAtNose = pt("rightFaceEdgeAtNose", NormalizedPoint(rightCheek.x, noseRightWing.y))
+        val leftFaceEdgeAtMouth = pt("leftFaceEdgeAtMouth", NormalizedPoint(leftJaw.x, mouthLeft.y))
+        val rightFaceEdgeAtMouth = pt("rightFaceEdgeAtMouth", NormalizedPoint(rightJaw.x, mouthRight.y))
+
         val canonicalMap = allLandmarks.associate { it.id to it.point } + mapOf(
             "leftBrowInner" to leftBrowInner,
             "leftBrowArch" to leftBrowArch,
             "leftBrowOuter" to leftBrowOuter,
             "rightBrowInner" to rightBrowInner,
             "rightBrowArch" to rightBrowArch,
-            "rightBrowOuter" to rightBrowOuter
+            "rightBrowOuter" to rightBrowOuter,
+            "leftEyeUpperLid" to leftEyeUpperLid,
+            "leftEyeLowerLid" to leftEyeLowerLid,
+            "rightEyeUpperLid" to rightEyeUpperLid,
+            "rightEyeLowerLid" to rightEyeLowerLid,
+            "leftBrowBottom" to leftBrowBottom,
+            "rightBrowBottom" to rightBrowBottom,
+            "mouthCenterLine" to mouthCenterLine,
+            "leftFaceEdgeAtEye" to leftFaceEdgeAtEye,
+            "rightFaceEdgeAtEye" to rightFaceEdgeAtEye,
+            "leftFaceEdgeAtNose" to leftFaceEdgeAtNose,
+            "rightFaceEdgeAtNose" to rightFaceEdgeAtNose,
+            "leftFaceEdgeAtMouth" to leftFaceEdgeAtMouth,
+            "rightFaceEdgeAtMouth" to rightFaceEdgeAtMouth
         )
 
         // Build Reilly rhythmic abstraction curves from exact landmarks

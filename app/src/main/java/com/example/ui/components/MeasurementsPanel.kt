@@ -91,6 +91,7 @@ fun MeasurementsPanel(
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
     var selectedCategory by remember { mutableStateOf<LandmarkCategory?>(null) }
+    var selectedDistanceCategory by remember { mutableStateOf<FeatureDistanceCategory?>(null) }
 
     val headBounds = remember(analysis) { analysis.computeHeadBounds() }
     val drawingScale = remember(analysis, paperScalePreset, customHeadHeightCm) {
@@ -98,6 +99,13 @@ fun MeasurementsPanel(
             preset = paperScalePreset,
             customHeadHeightCm = customHeadHeightCm
         )
+    }
+    val featureDistances = remember(analysis, drawingScale) {
+        buildFeatureDistanceItems(analysis, drawingScale)
+    }
+    val filteredFeatureDistances = remember(featureDistances, selectedDistanceCategory) {
+        if (selectedDistanceCategory == null) featureDistances
+        else featureDistances.filter { it.category == selectedDistanceCategory }
     }
 
     val pts = analysis.landmarkMap
@@ -930,7 +938,51 @@ fun MeasurementsPanel(
             )
         }
 
-        // 5. Head-Anchored Landmarks Table in Centimeters (Top-to-Chin & Side-to-Side)
+        // 5. Feature-to-Feature Centimeter Distances (المسافات بين جميع ملامح الوجه)
+        item {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp)
+            ) {
+                Text(
+                    text = "المسافات بين ملامح الوجه (سم)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "المسافات المباشرة بين كل مَعلمين (الحاجب والجفن القريب/البعيد، العين وحافة الخد الفعلية، الأنف والشفة العليا، الشفة السفلى والذقن...). اضغط على أي قياس لإبرازه على الوجه.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedDistanceCategory == null,
+                            onClick = { selectedDistanceCategory = null },
+                            label = { Text("الكل (${featureDistances.size})") },
+                            modifier = Modifier.testTag("feature_dist_filter_all")
+                        )
+                    }
+                    items(FeatureDistanceCategory.entries) { distCategory ->
+                        FilterChip(
+                            selected = selectedDistanceCategory == distCategory,
+                            onClick = { selectedDistanceCategory = distCategory },
+                            label = { Text(distCategory.labelAr) },
+                            modifier = Modifier.testTag("feature_dist_filter_${distCategory.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        items(filteredFeatureDistances, key = { "feat_dist_${it.id}" }) { distItem ->
+            FeatureDistanceCard(
+                item = distItem,
+                onClick = { onInspectMeasurementOnCanvas(distItem.highlight) }
+            )
+        }
+
+        // 6. Head-Anchored Landmarks Table in Centimeters (Top-to-Chin & Side-to-Side)
         item {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
