@@ -75,6 +75,21 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                // Zero-permission Photo Picker for overlaying the user's paper drawing
+                val compareDrawingPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickVisualMedia()
+                ) { uri ->
+                    if (uri != null) {
+                        atelierViewModel.loadCompareDrawingFromUri(context, uri)
+                    }
+                }
+
+                val launchCompareDrawingPicker = {
+                    compareDrawingPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+
                 when {
                     uiState.isInTutorialMode -> {
                         LoomisTutorialScreen(
@@ -137,7 +152,28 @@ class MainActivity : ComponentActivity() {
                             onInspectLandmarkOnCanvas = atelierViewModel::inspectLandmarkOnCanvas,
                             onClearLandmarkFocus = atelierViewModel::clearLandmarkFocus,
                             onInspectMeasurementOnCanvas = atelierViewModel::inspectMeasurementOnCanvas,
-                            onClearHighlightedMeasurement = atelierViewModel::clearHighlightedMeasurement
+                            onClearHighlightedMeasurement = atelierViewModel::clearHighlightedMeasurement,
+                            onToggleToolPanel = atelierViewModel::toggleToolPanel,
+                            onCloseToolPanel = atelierViewModel::closeToolPanel,
+                            onSelectValueMapMode = atelierViewModel::selectValueMapMode,
+                            onUpdateValueMapBias = atelierViewModel::updateValueMapBias,
+                            onTogglePlumbLine = atelierViewModel::togglePlumbLine,
+                            onUpdatePlumbLine = atelierViewModel::updatePlumbLinePoint,
+                            onToggleFreeRuler = atelierViewModel::toggleFreeRuler,
+                            onUpdateFreeRuler = atelierViewModel::updateFreeRuler,
+                            onToggleCmGrid = atelierViewModel::toggleCmGrid,
+                            onSelectCmGridCellSize = atelierViewModel::selectCmGridCellSize,
+                            onToggleCmGridDiagonals = atelierViewModel::toggleCmGridDiagonals,
+                            onPickCompareDrawing = launchCompareDrawingPicker,
+                            onClearCompareDrawing = atelierViewModel::clearCompareDrawing,
+                            onSelectCompareViewMode = atelierViewModel::selectCompareViewMode,
+                            onUpdateCompareOpacity = atelierViewModel::updateCompareOpacity,
+                            onUpdateCompareSplit = atelierViewModel::updateCompareSplit,
+                            onUpdateCompareOffset = atelierViewModel::updateCompareOffsetDelta,
+                            onUpdateCompareScale = atelierViewModel::updateCompareScale,
+                            onUpdateCompareRotation = atelierViewModel::updateCompareRotation,
+                            onToggleCompareMirror = atelierViewModel::toggleCompareMirror,
+                            onResetCompareAlignment = atelierViewModel::resetCompareAlignment
                         )
                     }
                 }

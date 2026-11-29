@@ -12,15 +12,25 @@ import com.example.data.AnalysisEngineMode
 import com.example.data.AnalysisEnginePreferences
 import com.example.data.BitmapUtils
 import com.example.data.PortraitAnalysisRepository
+import com.example.data.PortraitValueMapProcessor
+import com.example.model.ActiveToolPanel
+import com.example.model.CmTransferGridState
+import com.example.model.CompareViewMode
+import com.example.model.DrawingCompareState
 import com.example.model.DrawingMethod
+import com.example.model.FreeRulerState
 import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PaperScalePreset
+import com.example.model.PlumbLineState
 import com.example.model.PortraitAnalysisResult
 import com.example.model.SketchStroke
 import com.example.model.StudioSamplePortrait
+import com.example.model.ValueMapMode
+import com.example.model.ValueMapState
 import com.example.ui.components.LoomisGuideState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +82,15 @@ data class AtelierUiState(
     val paperScalePreset: PaperScalePreset = PaperScalePreset.A4,
     val customHeadHeightCm: Float? = null,
     val highlightedMeasurement: HighlightedMeasurement? = null,
-    val isLandmarkFocusActive: Boolean = false
+    val isLandmarkFocusActive: Boolean = false,
+    val valueMapState: ValueMapState = ValueMapState(),
+    val valueMapBitmap: Bitmap? = null,
+    val plumbLineState: PlumbLineState = PlumbLineState(),
+    val freeRulerState: FreeRulerState = FreeRulerState(),
+    val cmGridState: CmTransferGridState = CmTransferGridState(),
+    val compareBitmap: Bitmap? = null,
+    val drawingCompareState: DrawingCompareState = DrawingCompareState(),
+    val activeToolPanel: ActiveToolPanel = ActiveToolPanel.NONE
 ) {
     val studioSamples: List<StudioSamplePortrait>
         get() = listOf(
@@ -101,6 +119,7 @@ class AtelierViewModel(
     val uiState: StateFlow<AtelierUiState> = _uiState.asStateFlow()
 
     private var settingsInitialized = false
+    private var valueMapJob: Job? = null
 
     fun initializeSettings(context: Context) {
         if (settingsInitialized) return
@@ -162,6 +181,7 @@ class AtelierViewModel(
     fun analyzeFromUri(context: Context, uri: Uri) {
         val appContext = context.applicationContext
         initializeSettings(appContext)
+        valueMapJob?.cancel()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -175,6 +195,13 @@ class AtelierViewModel(
                     selectedLandmarkId = null,
                     highlightedMeasurement = null,
                     isLandmarkFocusActive = false,
+                    valueMapState = ValueMapState(),
+                    valueMapBitmap = null,
+                    plumbLineState = PlumbLineState(),
+                    freeRulerState = FreeRulerState(),
+                    compareBitmap = null,
+                    drawingCompareState = DrawingCompareState(),
+                    activeToolPanel = ActiveToolPanel.NONE,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -202,6 +229,7 @@ class AtelierViewModel(
     fun analyzeSample(context: Context, sample: StudioSamplePortrait) {
         val appContext = context.applicationContext
         initializeSettings(appContext)
+        valueMapJob?.cancel()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -215,6 +243,13 @@ class AtelierViewModel(
                     selectedLandmarkId = null,
                     highlightedMeasurement = null,
                     isLandmarkFocusActive = false,
+                    valueMapState = ValueMapState(),
+                    valueMapBitmap = null,
+                    plumbLineState = PlumbLineState(),
+                    freeRulerState = FreeRulerState(),
+                    compareBitmap = null,
+                    drawingCompareState = DrawingCompareState(),
+                    activeToolPanel = ActiveToolPanel.NONE,
                     currentStepIndex = 0,
                     sketchStrokes = emptyList(),
                     isPracticeSketchMode = false
@@ -322,6 +357,10 @@ class AtelierViewModel(
                 isPracticeSketchMode = if (entering) false else state.isPracticeSketchMode,
                 highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
                 isLandmarkFocusActive = if (entering) false else state.isLandmarkFocusActive,
+                plumbLineState = if (entering) state.plumbLineState.copy(enabled = false) else state.plumbLineState,
+                freeRulerState = if (entering) state.freeRulerState.copy(enabled = false) else state.freeRulerState,
+                drawingCompareState = if (entering) state.drawingCompareState.copy(enabled = false) else state.drawingCompareState,
+                activeToolPanel = if (entering) ActiveToolPanel.NONE else state.activeToolPanel,
                 loomisGuideState = initializedGuide
             )
         }
@@ -444,6 +483,10 @@ class AtelierViewModel(
                 isInteractiveLoomisGuide = if (entering) false else state.isInteractiveLoomisGuide,
                 highlightedMeasurement = if (entering) null else state.highlightedMeasurement,
                 isLandmarkFocusActive = if (entering) false else state.isLandmarkFocusActive,
+                plumbLineState = if (entering) state.plumbLineState.copy(enabled = false) else state.plumbLineState,
+                freeRulerState = if (entering) state.freeRulerState.copy(enabled = false) else state.freeRulerState,
+                drawingCompareState = if (entering) state.drawingCompareState.copy(enabled = false) else state.drawingCompareState,
+                activeToolPanel = if (entering) ActiveToolPanel.NONE else state.activeToolPanel,
                 photoOpacity = if (entering && state.photoOpacity > 0.5f) 0.28f else state.photoOpacity
             )
         }
@@ -509,6 +552,235 @@ class AtelierViewModel(
     fun updateCustomHeadHeightCm(heightCm: Float) {
         _uiState.update {
             it.copy(customHeadHeightCm = heightCm.coerceIn(10f, 35f))
+        }
+    }
+
+    // --- Studio Tools (Value/Notan Map, Plumb Line, Free Ruler, cm Transfer Grid, Paper Drawing Compare) ---
+
+    fun toggleToolPanel(panel: ActiveToolPanel) {
+        _uiState.update { state ->
+            val next = if (state.activeToolPanel == panel) ActiveToolPanel.NONE else panel
+            state.copy(
+                activeToolPanel = next,
+                isPracticeSketchMode = if (next != ActiveToolPanel.NONE) false else state.isPracticeSketchMode,
+                isInteractiveLoomisGuide = if (next != ActiveToolPanel.NONE) false else state.isInteractiveLoomisGuide,
+                cmGridState = if (next == ActiveToolPanel.CM_GRID && !state.cmGridState.enabled) {
+                    state.cmGridState.copy(enabled = true)
+                } else state.cmGridState,
+                drawingCompareState = if (next == ActiveToolPanel.COMPARE && state.compareBitmap != null) {
+                    state.drawingCompareState.copy(enabled = true)
+                } else state.drawingCompareState
+            )
+        }
+    }
+
+    fun closeToolPanel() {
+        _uiState.update { it.copy(activeToolPanel = ActiveToolPanel.NONE) }
+    }
+
+    fun selectValueMapMode(mode: ValueMapMode) {
+        val currentBias = _uiState.value.valueMapState.thresholdBias
+        _uiState.update {
+            it.copy(
+                valueMapState = it.valueMapState.copy(mode = mode),
+                valueMapBitmap = if (mode == ValueMapMode.OFF) null else it.valueMapBitmap
+            )
+        }
+        if (mode != ValueMapMode.OFF) {
+            recomputeValueMap(mode, currentBias)
+        } else {
+            valueMapJob?.cancel()
+        }
+    }
+
+    fun updateValueMapBias(bias: Float) {
+        val clamped = bias.coerceIn(-0.25f, 0.25f)
+        val mode = _uiState.value.valueMapState.mode
+        _uiState.update {
+            it.copy(valueMapState = it.valueMapState.copy(thresholdBias = clamped))
+        }
+        if (mode != ValueMapMode.OFF) {
+            recomputeValueMap(mode, clamped)
+        }
+    }
+
+    private fun recomputeValueMap(mode: ValueMapMode, bias: Float) {
+        val source = _uiState.value.activeBitmap ?: return
+        valueMapJob?.cancel()
+        valueMapJob = viewModelScope.launch {
+            val processed = PortraitValueMapProcessor.generateValueMap(source, mode, bias)
+            _uiState.update { state ->
+                if (state.valueMapState.mode == mode) {
+                    state.copy(valueMapBitmap = processed)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun togglePlumbLine() {
+        _uiState.update { state ->
+            val nextEnabled = !state.plumbLineState.enabled
+            val defaultPt = if (nextEnabled && state.analysisState is AnalysisUiState.Success) {
+                state.analysisState.result.landmarkMap["glabella"] ?: state.plumbLineState.point
+            } else {
+                state.plumbLineState.point
+            }
+            state.copy(
+                plumbLineState = state.plumbLineState.copy(enabled = nextEnabled, point = defaultPt),
+                isPracticeSketchMode = if (nextEnabled) false else state.isPracticeSketchMode,
+                isInteractiveLoomisGuide = if (nextEnabled) false else state.isInteractiveLoomisGuide
+            )
+        }
+    }
+
+    fun updatePlumbLinePoint(point: NormalizedPoint) {
+        _uiState.update { it.copy(plumbLineState = it.plumbLineState.copy(point = point.clamped())) }
+    }
+
+    fun toggleFreeRuler() {
+        _uiState.update { state ->
+            val nextEnabled = !state.freeRulerState.enabled
+            val (pA, pB) = if (nextEnabled && state.analysisState is AnalysisUiState.Success) {
+                val pts = state.analysisState.result.landmarkMap
+                val left = pts["leftEyeOuter"] ?: NormalizedPoint(0.32f, 0.46f)
+                val right = pts["rightEyeOuter"] ?: NormalizedPoint(0.68f, 0.46f)
+                left to right
+            } else {
+                state.freeRulerState.pointA to state.freeRulerState.pointB
+            }
+            state.copy(
+                freeRulerState = state.freeRulerState.copy(enabled = nextEnabled, pointA = pA, pointB = pB),
+                isPracticeSketchMode = if (nextEnabled) false else state.isPracticeSketchMode,
+                isInteractiveLoomisGuide = if (nextEnabled) false else state.isInteractiveLoomisGuide
+            )
+        }
+    }
+
+    fun updateFreeRuler(pointA: NormalizedPoint, pointB: NormalizedPoint) {
+        _uiState.update {
+            it.copy(
+                freeRulerState = it.freeRulerState.copy(
+                    pointA = pointA.clamped(),
+                    pointB = pointB.clamped()
+                )
+            )
+        }
+    }
+
+    fun toggleCmGrid() {
+        _uiState.update {
+            it.copy(cmGridState = it.cmGridState.copy(enabled = !it.cmGridState.enabled))
+        }
+    }
+
+    fun selectCmGridCellSize(sizeCm: Float) {
+        _uiState.update {
+            it.copy(cmGridState = it.cmGridState.copy(enabled = true, cellSizeCm = sizeCm.coerceIn(1f, 6f)))
+        }
+    }
+
+    fun toggleCmGridDiagonals() {
+        _uiState.update {
+            it.copy(cmGridState = it.cmGridState.copy(showDiagonals = !it.cmGridState.showDiagonals))
+        }
+    }
+
+    fun loadCompareDrawingFromUri(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            try {
+                val drawingBmp = BitmapUtils.loadBitmapFromUri(appContext, uri)
+                _uiState.update {
+                    it.copy(
+                        compareBitmap = drawingBmp,
+                        drawingCompareState = DrawingCompareState(enabled = true),
+                        activeToolPanel = ActiveToolPanel.COMPARE,
+                        isPracticeSketchMode = false,
+                        isInteractiveLoomisGuide = false,
+                        plumbLineState = it.plumbLineState.copy(enabled = false),
+                        freeRulerState = it.freeRulerState.copy(enabled = false)
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to load paper drawing for comparison", e)
+            }
+        }
+    }
+
+    fun clearCompareDrawing() {
+        _uiState.update {
+            it.copy(
+                compareBitmap = null,
+                drawingCompareState = DrawingCompareState(enabled = false),
+                activeToolPanel = if (it.activeToolPanel == ActiveToolPanel.COMPARE) ActiveToolPanel.NONE else it.activeToolPanel
+            )
+        }
+    }
+
+    fun selectCompareViewMode(mode: CompareViewMode) {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(enabled = true, viewMode = mode))
+        }
+    }
+
+    fun updateCompareOpacity(opacity: Float) {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(opacity = opacity.coerceIn(0.05f, 1f)))
+        }
+    }
+
+    fun updateCompareSplit(fraction: Float) {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(splitFraction = fraction.coerceIn(0.05f, 0.95f)))
+        }
+    }
+
+    fun updateCompareOffsetDelta(dx: Float, dy: Float) {
+        _uiState.update { state ->
+            val cur = state.drawingCompareState
+            state.copy(
+                drawingCompareState = cur.copy(
+                    offsetX = (cur.offsetX + dx).coerceIn(-0.6f, 0.6f),
+                    offsetY = (cur.offsetY + dy).coerceIn(-0.6f, 0.6f)
+                )
+            )
+        }
+    }
+
+    fun updateCompareScale(scale: Float) {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(scale = scale.coerceIn(0.5f, 1.8f)))
+        }
+    }
+
+    fun updateCompareRotation(degrees: Float) {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(rotationDegrees = degrees.coerceIn(-25f, 25f)))
+        }
+    }
+
+    fun toggleCompareMirror() {
+        _uiState.update {
+            it.copy(drawingCompareState = it.drawingCompareState.copy(mirrorHorizontal = !it.drawingCompareState.mirrorHorizontal))
+        }
+    }
+
+    fun resetCompareAlignment() {
+        _uiState.update { state ->
+            state.copy(
+                drawingCompareState = state.drawingCompareState.copy(
+                    offsetX = 0f,
+                    offsetY = 0f,
+                    scale = 1f,
+                    rotationDegrees = 0f,
+                    mirrorHorizontal = false,
+                    splitFraction = 0.5f
+                )
+            )
         }
     }
 

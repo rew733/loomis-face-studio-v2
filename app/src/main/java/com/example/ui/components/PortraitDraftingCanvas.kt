@@ -8,8 +8,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -29,12 +33,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.example.model.CmTransferGridState
+import com.example.model.CompareViewMode
+import com.example.model.DrawingCompareState
 import com.example.model.DrawingMethod
 import com.example.model.DrawingScaleMetrics
+import com.example.model.FreeRulerState
 import com.example.model.HeadBounds
 import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PlaneShade
+import com.example.model.PlumbLineState
 import com.example.model.PortraitAnalysisResult
 import com.example.model.SketchStroke
 import com.example.ui.theme.AtelierOverlayColors
@@ -44,6 +53,15 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private enum class CanvasToolDragTarget {
+    NONE,
+    RULER_A,
+    RULER_B,
+    PLUMB,
+    COMPARE_SPLIT,
+    COMPARE_PAN
+}
 
 @Composable
 fun PortraitDraftingCanvas(
@@ -64,12 +82,38 @@ fun PortraitDraftingCanvas(
     drawingScale: DrawingScaleMetrics? = null,
     highlightedMeasurement: HighlightedMeasurement? = null,
     isFocusHighlightActive: Boolean = false,
+    valueMapBitmap: Bitmap? = null,
+    cmGridState: CmTransferGridState = CmTransferGridState(),
+    plumbLineState: PlumbLineState = PlumbLineState(),
+    onUpdatePlumbLine: (NormalizedPoint) -> Unit = {},
+    freeRulerState: FreeRulerState = FreeRulerState(),
+    onUpdateFreeRuler: (NormalizedPoint, NormalizedPoint) -> Unit = { _, _ -> },
+    compareBitmap: Bitmap? = null,
+    drawingCompareState: DrawingCompareState = DrawingCompareState(),
+    onUpdateCompareOffset: (Float, Float) -> Unit = { _, _ -> },
+    onUpdateCompareSplit: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val overlayColors = LocalAtelierOverlayColors.current
-    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val activeSourceBitmap = valueMapBitmap ?: bitmap
+    val imageBitmap = remember(activeSourceBitmap) { activeSourceBitmap.asImageBitmap() }
+    val compareImageBitmap = remember(compareBitmap) { compareBitmap?.asImageBitmap() }
     val viewportState = rememberZoomableViewportState(key = bitmap, minScale = 1f, maxScale = 5f)
     val activeDragPoints = remember { mutableStateListOf<NormalizedPoint>() }
+
+    val latestPlumb by rememberUpdatedState(plumbLineState)
+    val latestRuler by rememberUpdatedState(freeRulerState)
+    val latestCompare by rememberUpdatedState(drawingCompareState)
+    val latestHasCompare by rememberUpdatedState(compareBitmap != null)
+    val latestOnUpdatePlumb by rememberUpdatedState(onUpdatePlumbLine)
+    val latestOnUpdateRuler by rememberUpdatedState(onUpdateFreeRuler)
+    val latestOnUpdateCompareOffset by rememberUpdatedState(onUpdateCompareOffset)
+    val latestOnUpdateCompareSplit by rememberUpdatedState(onUpdateCompareSplit)
+
+    val isInteractiveDragActive = isPracticeSketchMode ||
+        plumbLineState.enabled ||
+        freeRulerState.enabled ||
+        (drawingCompareState.enabled && compareBitmap != null)
 
     fun computeFitRect(canvasW: Float, canvasH: Float): Rect {
         if (canvasW <= 0f || canvasH <= 0f) return Rect.Zero
@@ -108,7 +152,7 @@ fun PortraitDraftingCanvas(
 
     ZoomableImageViewport(
         state = viewportState,
-        gesturesEnabled = !isPracticeSketchMode,
+        gesturesEnabled = !isInteractiveDragActive,
         showZoomControls = true,
         onSingleTapContent = { contentOffset ->
             if (analysis == null || !showLandmarks) return@ZoomableImageViewport
@@ -125,38 +169,116 @@ fun PortraitDraftingCanvas(
             .background(overlayColors.paperCanvas)
             .testTag("portrait_drafting_canvas")
     ) { zoom, pan ->
-        val sketchGestureModifier = if (isPracticeSketchMode) {
-            Modifier.pointerInput(bitmap, viewportState) {
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        activeDragPoints.clear()
-                        contentPosToNormalized(viewportState.screenToContent(startOffset))?.let {
-                            activeDragPoints.add(it)
-                        }
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        contentPosToNormalized(viewportState.screenToContent(change.position))?.let {
-                            activeDragPoints.add(it)
-                        }
-                    },
-                    onDragEnd = {
-                        if (activeDragPoints.size >= 2) {
-                            onStrokeFinished(activeDragPoints.toList())
-                        }
-                        activeDragPoints.clear()
-                    },
-                    onDragCancel = { activeDragPoints.clear() }
-                )
+        val interactiveToolModifier = when {
+            isPracticeSketchMode -> {
+                Modifier.pointerInput(bitmap, viewportState) {
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            activeDragPoints.clear()
+                            contentPosToNormalized(viewportState.screenToContent(startOffset))?.let {
+                                activeDragPoints.add(it)
+                            }
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            contentPosToNormalized(viewportState.screenToContent(change.position))?.let {
+                                activeDragPoints.add(it)
+                            }
+                        },
+                        onDragEnd = {
+                            if (activeDragPoints.size >= 2) {
+                                onStrokeFinished(activeDragPoints.toList())
+                            }
+                            activeDragPoints.clear()
+                        },
+                        onDragCancel = { activeDragPoints.clear() }
+                    )
+                }
             }
-        } else {
-            Modifier
+            isInteractiveDragActive -> {
+                Modifier.pointerInput(bitmap, viewportState) {
+                    var dragTarget = CanvasToolDragTarget.NONE
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val norm = contentPosToNormalized(viewportState.screenToContent(startOffset))
+                            if (norm == null) {
+                                dragTarget = CanvasToolDragTarget.NONE
+                                return@detectDragGestures
+                            }
+                            val ruler = latestRuler
+                            val plumb = latestPlumb
+                            val compare = latestCompare
+                            val hitR = (0.11f / viewportState.scale).coerceAtLeast(0.05f)
+
+                            dragTarget = when {
+                                ruler.enabled && hypot(norm.x - ruler.pointA.x, norm.y - ruler.pointA.y) <= hitR ->
+                                    CanvasToolDragTarget.RULER_A
+                                ruler.enabled && hypot(norm.x - ruler.pointB.x, norm.y - ruler.pointB.y) <= hitR ->
+                                    CanvasToolDragTarget.RULER_B
+                                compare.enabled && latestHasCompare &&
+                                    compare.viewMode == CompareViewMode.SPLIT_CURTAIN &&
+                                    abs(norm.x - compare.splitFraction) <= (0.09f / viewportState.scale).coerceAtLeast(0.045f) ->
+                                    CanvasToolDragTarget.COMPARE_SPLIT
+                                plumb.enabled && (
+                                    hypot(norm.x - plumb.point.x, norm.y - plumb.point.y) <= hitR ||
+                                        abs(norm.x - plumb.point.x) <= 0.055f ||
+                                        abs(norm.y - plumb.point.y) <= 0.055f
+                                    ) ->
+                                    CanvasToolDragTarget.PLUMB
+                                ruler.enabled -> {
+                                    // Tap anywhere when ruler is active -> drag the closer handle!
+                                    val dA = hypot(norm.x - ruler.pointA.x, norm.y - ruler.pointA.y)
+                                    val dB = hypot(norm.x - ruler.pointB.x, norm.y - ruler.pointB.y)
+                                    if (dA <= dB) CanvasToolDragTarget.RULER_A else CanvasToolDragTarget.RULER_B
+                                }
+                                plumb.enabled -> CanvasToolDragTarget.PLUMB
+                                compare.enabled && latestHasCompare -> CanvasToolDragTarget.COMPARE_PAN
+                                else -> CanvasToolDragTarget.NONE
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            if (dragTarget == CanvasToolDragTarget.NONE) return@detectDragGestures
+                            change.consume()
+                            val contentPos = viewportState.screenToContent(change.position)
+                            val norm = contentPosToNormalized(contentPos)
+                            when (dragTarget) {
+                                CanvasToolDragTarget.RULER_A -> {
+                                    if (norm != null) latestOnUpdateRuler(norm, latestRuler.pointB)
+                                }
+                                CanvasToolDragTarget.RULER_B -> {
+                                    if (norm != null) latestOnUpdateRuler(latestRuler.pointA, norm)
+                                }
+                                CanvasToolDragTarget.PLUMB -> {
+                                    if (norm != null) latestOnUpdatePlumb(norm)
+                                }
+                                CanvasToolDragTarget.COMPARE_SPLIT -> {
+                                    if (norm != null) latestOnUpdateCompareSplit(norm.x.coerceIn(0.05f, 0.95f))
+                                }
+                                CanvasToolDragTarget.COMPARE_PAN -> {
+                                    val cw = viewportState.viewportSize.width.toFloat()
+                                    val ch = viewportState.viewportSize.height.toFloat()
+                                    val rect = computeFitRect(cw, ch)
+                                    if (rect.width > 1f && rect.height > 1f) {
+                                        val dxNorm = (dragAmount.x / viewportState.scale) / rect.width
+                                        val dyNorm = (dragAmount.y / viewportState.scale) / rect.height
+                                        latestOnUpdateCompareOffset(dxNorm, dyNorm)
+                                    }
+                                }
+                                CanvasToolDragTarget.NONE -> Unit
+                            }
+                        },
+                        onDragEnd = { dragTarget = CanvasToolDragTarget.NONE },
+                        onDragCancel = { dragTarget = CanvasToolDragTarget.NONE }
+                    )
+                }
+            }
+            else -> Modifier
         }
 
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .then(sketchGestureModifier)
+                .then(interactiveToolModifier)
         ) {
             val fitRect = computeFitRect(size.width, size.height)
             drawSketchbookPaperGrid(overlayColors.paperGrid)
@@ -165,13 +287,38 @@ fun PortraitDraftingCanvas(
                 translate(left = pan.x, top = pan.y)
                 scale(scaleX = zoom, scaleY = zoom, pivot = Offset(size.width * 0.5f, size.height * 0.5f))
             }) {
-                // 1. Reference Portrait Photo
+                // 1. Reference Portrait Photo (or processed Value / Notan shadow map)
                 if (photoOpacity > 0.01f) {
                     drawImage(
                         image = imageBitmap,
                         dstOffset = IntOffset(fitRect.left.roundToInt(), fitRect.top.roundToInt()),
                         dstSize = IntSize(fitRect.width.roundToInt(), fitRect.height.roundToInt()),
                         alpha = photoOpacity
+                    )
+                }
+
+                // 1b. Paper Drawing Comparison Overlay (Blend or Split Curtain)
+                if (compareImageBitmap != null && drawingCompareState.enabled) {
+                    drawCompareDrawingOverlay(
+                        compareImage = compareImageBitmap,
+                        state = drawingCompareState,
+                        fitRect = fitRect,
+                        colors = overlayColors,
+                        labelPaint = labelPaint,
+                        badgeBgPaint = badgeBgPaint
+                    )
+                }
+
+                // 1c. Labeled Centimeter Transfer Grid (A1, B2...)
+                val effectiveGridScale = drawingScale ?: analysis?.computeDrawingScale()
+                if (cmGridState.enabled && effectiveGridScale != null) {
+                    drawCmTransferGrid(
+                        gridState = cmGridState,
+                        drawingScale = effectiveGridScale,
+                        fitRect = fitRect,
+                        colors = overlayColors,
+                        labelPaint = labelPaint,
+                        badgeBgPaint = badgeBgPaint
                     )
                 }
 
@@ -316,6 +463,40 @@ fun PortraitDraftingCanvas(
                             join = StrokeJoin.Round
                         )
                     )
+                }
+
+                // 5. Interactive Plumb Line & Free cm Caliper Ruler (always crisp on top)
+                val toolScale = drawingScale ?: analysis?.computeDrawingScale()
+                if (toolScale != null) {
+                    val toolToCanvas: (NormalizedPoint) -> Offset = { p ->
+                        Offset(
+                            x = fitRect.left + p.x * fitRect.width,
+                            y = fitRect.top + p.y * fitRect.height
+                        )
+                    }
+                    if (plumbLineState.enabled) {
+                        drawPlumbLineOverlay(
+                            plumbState = plumbLineState,
+                            headBounds = analysis?.computeHeadBounds(),
+                            drawingScale = toolScale,
+                            fitRect = fitRect,
+                            toCanvas = toolToCanvas,
+                            colors = overlayColors,
+                            labelPaint = labelPaint,
+                            badgeBgPaint = badgeBgPaint
+                        )
+                    }
+                    if (freeRulerState.enabled) {
+                        drawFreeRulerOverlay(
+                            rulerState = freeRulerState,
+                            drawingScale = toolScale,
+                            fitRect = fitRect,
+                            toCanvas = toolToCanvas,
+                            colors = overlayColors,
+                            labelPaint = labelPaint,
+                            badgeBgPaint = badgeBgPaint
+                        )
+                    }
                 }
             }
         }

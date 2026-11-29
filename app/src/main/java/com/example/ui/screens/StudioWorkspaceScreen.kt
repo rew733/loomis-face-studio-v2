@@ -37,16 +37,21 @@ import androidx.compose.material.icons.rounded.Architecture
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LinearScale
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,6 +88,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.ActiveToolPanel
+import com.example.model.CompareViewMode
 import com.example.model.DrawingMethod
 import com.example.model.DrawingScaleMetrics
 import com.example.model.HeadBounds
@@ -90,14 +97,18 @@ import com.example.model.HighlightedMeasurement
 import com.example.model.NormalizedPoint
 import com.example.model.PaperScalePreset
 import com.example.model.PortraitAnalysisResult
+import com.example.model.ValueMapMode
 import com.example.ui.AnalysisUiState
 import com.example.ui.AtelierUiState
 import com.example.ui.StudioTab
+import com.example.ui.components.CmTransferGridToolPanel
+import com.example.ui.components.DrawingCompareToolPanel
 import com.example.ui.components.LoomisGuideState
 import com.example.ui.components.LoomisInteractiveGuideOverlay
 import com.example.ui.components.MeasurementsPanel
 import com.example.ui.components.MethodsAcademyPanel
 import com.example.ui.components.PortraitDraftingCanvas
+import com.example.ui.components.ValueMapToolPanel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlin.math.roundToInt
 
@@ -133,7 +144,28 @@ fun StudioWorkspaceScreen(
     onInspectLandmarkOnCanvas: (String) -> Unit,
     onClearLandmarkFocus: () -> Unit,
     onInspectMeasurementOnCanvas: (HighlightedMeasurement) -> Unit,
-    onClearHighlightedMeasurement: () -> Unit
+    onClearHighlightedMeasurement: () -> Unit,
+    onToggleToolPanel: (ActiveToolPanel) -> Unit,
+    onCloseToolPanel: () -> Unit,
+    onSelectValueMapMode: (ValueMapMode) -> Unit,
+    onUpdateValueMapBias: (Float) -> Unit,
+    onTogglePlumbLine: () -> Unit,
+    onUpdatePlumbLine: (NormalizedPoint) -> Unit,
+    onToggleFreeRuler: () -> Unit,
+    onUpdateFreeRuler: (NormalizedPoint, NormalizedPoint) -> Unit,
+    onToggleCmGrid: () -> Unit,
+    onSelectCmGridCellSize: (Float) -> Unit,
+    onToggleCmGridDiagonals: () -> Unit,
+    onPickCompareDrawing: () -> Unit,
+    onClearCompareDrawing: () -> Unit,
+    onSelectCompareViewMode: (CompareViewMode) -> Unit,
+    onUpdateCompareOpacity: (Float) -> Unit,
+    onUpdateCompareSplit: (Float) -> Unit,
+    onUpdateCompareOffset: (Float, Float) -> Unit,
+    onUpdateCompareScale: (Float) -> Unit,
+    onUpdateCompareRotation: (Float) -> Unit,
+    onToggleCompareMirror: () -> Unit,
+    onResetCompareAlignment: () -> Unit
 ) {
     BackHandler(onBack = onBackHome)
 
@@ -340,7 +372,28 @@ fun StudioWorkspaceScreen(
                                 onClearSketch = onClearSketch,
                                 onToggleInteractiveLoomisGuide = onToggleInteractiveLoomisGuide,
                                 onUpdateLoomisGuide = onUpdateLoomisGuide,
-                                onResetLoomisGuide = onResetLoomisGuide
+                                onResetLoomisGuide = onResetLoomisGuide,
+                                onToggleToolPanel = onToggleToolPanel,
+                                onCloseToolPanel = onCloseToolPanel,
+                                onSelectValueMapMode = onSelectValueMapMode,
+                                onUpdateValueMapBias = onUpdateValueMapBias,
+                                onTogglePlumbLine = onTogglePlumbLine,
+                                onUpdatePlumbLine = onUpdatePlumbLine,
+                                onToggleFreeRuler = onToggleFreeRuler,
+                                onUpdateFreeRuler = onUpdateFreeRuler,
+                                onToggleCmGrid = onToggleCmGrid,
+                                onSelectCmGridCellSize = onSelectCmGridCellSize,
+                                onToggleCmGridDiagonals = onToggleCmGridDiagonals,
+                                onPickCompareDrawing = onPickCompareDrawing,
+                                onClearCompareDrawing = onClearCompareDrawing,
+                                onSelectCompareViewMode = onSelectCompareViewMode,
+                                onUpdateCompareOpacity = onUpdateCompareOpacity,
+                                onUpdateCompareSplit = onUpdateCompareSplit,
+                                onUpdateCompareOffset = onUpdateCompareOffset,
+                                onUpdateCompareScale = onUpdateCompareScale,
+                                onUpdateCompareRotation = onUpdateCompareRotation,
+                                onToggleCompareMirror = onToggleCompareMirror,
+                                onResetCompareAlignment = onResetCompareAlignment
                             )
                             StudioTab.STEPS -> StepByStepCoachContent(
                                 uiState = uiState,
@@ -407,7 +460,28 @@ private fun CanvasStudioContent(
     onClearSketch: () -> Unit,
     onToggleInteractiveLoomisGuide: () -> Unit,
     onUpdateLoomisGuide: (LoomisGuideState) -> Unit,
-    onResetLoomisGuide: () -> Unit
+    onResetLoomisGuide: () -> Unit,
+    onToggleToolPanel: (ActiveToolPanel) -> Unit,
+    onCloseToolPanel: () -> Unit,
+    onSelectValueMapMode: (ValueMapMode) -> Unit,
+    onUpdateValueMapBias: (Float) -> Unit,
+    onTogglePlumbLine: () -> Unit,
+    onUpdatePlumbLine: (NormalizedPoint) -> Unit,
+    onToggleFreeRuler: () -> Unit,
+    onUpdateFreeRuler: (NormalizedPoint, NormalizedPoint) -> Unit,
+    onToggleCmGrid: () -> Unit,
+    onSelectCmGridCellSize: (Float) -> Unit,
+    onToggleCmGridDiagonals: () -> Unit,
+    onPickCompareDrawing: () -> Unit,
+    onClearCompareDrawing: () -> Unit,
+    onSelectCompareViewMode: (CompareViewMode) -> Unit,
+    onUpdateCompareOpacity: (Float) -> Unit,
+    onUpdateCompareSplit: (Float) -> Unit,
+    onUpdateCompareOffset: (Float, Float) -> Unit,
+    onUpdateCompareScale: (Float) -> Unit,
+    onUpdateCompareRotation: (Float) -> Unit,
+    onToggleCompareMirror: () -> Unit,
+    onResetCompareAlignment: () -> Unit
 ) {
     val bitmap = uiState.activeBitmap ?: return
     val selectedLandmark = remember(analysis.landmarks, uiState.selectedLandmarkId) {
@@ -453,6 +527,16 @@ private fun CanvasStudioContent(
                         drawingScale = drawingScale,
                         highlightedMeasurement = highlighted,
                         isFocusHighlightActive = uiState.isLandmarkFocusActive,
+                        valueMapBitmap = uiState.valueMapBitmap,
+                        cmGridState = uiState.cmGridState,
+                        plumbLineState = uiState.plumbLineState,
+                        onUpdatePlumbLine = onUpdatePlumbLine,
+                        freeRulerState = uiState.freeRulerState,
+                        onUpdateFreeRuler = onUpdateFreeRuler,
+                        compareBitmap = uiState.compareBitmap,
+                        drawingCompareState = uiState.drawingCompareState,
+                        onUpdateCompareOffset = onUpdateCompareOffset,
+                        onUpdateCompareSplit = onUpdateCompareSplit,
                         modifier = Modifier
                             .weight(1.25f)
                             .fillMaxHeight()
@@ -483,6 +567,7 @@ private fun CanvasStudioContent(
                     }
                     DraftingControlDeck(
                         uiState = uiState,
+                        drawingScale = drawingScale,
                         onOpacityChange = onOpacityChange,
                         onToggleConstruction = onToggleConstruction,
                         onToggleLandmarks = onToggleLandmarks,
@@ -491,7 +576,25 @@ private fun CanvasStudioContent(
                         onTogglePencilColor = onTogglePencilColor,
                         onUndoStroke = onUndoStroke,
                         onClearSketch = onClearSketch,
-                        onToggleInteractiveLoomisGuide = onToggleInteractiveLoomisGuide
+                        onToggleInteractiveLoomisGuide = onToggleInteractiveLoomisGuide,
+                        onToggleToolPanel = onToggleToolPanel,
+                        onCloseToolPanel = onCloseToolPanel,
+                        onSelectValueMapMode = onSelectValueMapMode,
+                        onUpdateValueMapBias = onUpdateValueMapBias,
+                        onTogglePlumbLine = onTogglePlumbLine,
+                        onToggleFreeRuler = onToggleFreeRuler,
+                        onToggleCmGrid = onToggleCmGrid,
+                        onSelectCmGridCellSize = onSelectCmGridCellSize,
+                        onToggleCmGridDiagonals = onToggleCmGridDiagonals,
+                        onPickCompareDrawing = onPickCompareDrawing,
+                        onClearCompareDrawing = onClearCompareDrawing,
+                        onSelectCompareViewMode = onSelectCompareViewMode,
+                        onUpdateCompareOpacity = onUpdateCompareOpacity,
+                        onUpdateCompareSplit = onUpdateCompareSplit,
+                        onUpdateCompareScale = onUpdateCompareScale,
+                        onUpdateCompareRotation = onUpdateCompareRotation,
+                        onToggleCompareMirror = onToggleCompareMirror,
+                        onResetCompareAlignment = onResetCompareAlignment
                     )
                 }
             }
@@ -539,6 +642,16 @@ private fun CanvasStudioContent(
                             drawingScale = drawingScale,
                             highlightedMeasurement = highlighted,
                             isFocusHighlightActive = uiState.isLandmarkFocusActive,
+                            valueMapBitmap = uiState.valueMapBitmap,
+                            cmGridState = uiState.cmGridState,
+                            plumbLineState = uiState.plumbLineState,
+                            onUpdatePlumbLine = onUpdatePlumbLine,
+                            freeRulerState = uiState.freeRulerState,
+                            onUpdateFreeRuler = onUpdateFreeRuler,
+                            compareBitmap = uiState.compareBitmap,
+                            drawingCompareState = uiState.drawingCompareState,
+                            onUpdateCompareOffset = onUpdateCompareOffset,
+                            onUpdateCompareSplit = onUpdateCompareSplit,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -551,7 +664,7 @@ private fun CanvasStudioContent(
                                     .padding(10.dp)
                                     .fillMaxWidth()
                             )
-                        } else if (selectedLandmark != null && uiState.showLandmarks) {
+                        } else if (selectedLandmark != null && uiState.showLandmarks && !uiState.plumbLineState.enabled && !uiState.freeRulerState.enabled && !uiState.drawingCompareState.enabled) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -647,6 +760,7 @@ private fun CanvasStudioContent(
 
                 DraftingControlDeck(
                     uiState = uiState,
+                    drawingScale = drawingScale,
                     onOpacityChange = onOpacityChange,
                     onToggleConstruction = onToggleConstruction,
                     onToggleLandmarks = onToggleLandmarks,
@@ -656,6 +770,24 @@ private fun CanvasStudioContent(
                     onUndoStroke = onUndoStroke,
                     onClearSketch = onClearSketch,
                     onToggleInteractiveLoomisGuide = onToggleInteractiveLoomisGuide,
+                    onToggleToolPanel = onToggleToolPanel,
+                    onCloseToolPanel = onCloseToolPanel,
+                    onSelectValueMapMode = onSelectValueMapMode,
+                    onUpdateValueMapBias = onUpdateValueMapBias,
+                    onTogglePlumbLine = onTogglePlumbLine,
+                    onToggleFreeRuler = onToggleFreeRuler,
+                    onToggleCmGrid = onToggleCmGrid,
+                    onSelectCmGridCellSize = onSelectCmGridCellSize,
+                    onToggleCmGridDiagonals = onToggleCmGridDiagonals,
+                    onPickCompareDrawing = onPickCompareDrawing,
+                    onClearCompareDrawing = onClearCompareDrawing,
+                    onSelectCompareViewMode = onSelectCompareViewMode,
+                    onUpdateCompareOpacity = onUpdateCompareOpacity,
+                    onUpdateCompareSplit = onUpdateCompareSplit,
+                    onUpdateCompareScale = onUpdateCompareScale,
+                    onUpdateCompareRotation = onUpdateCompareRotation,
+                    onToggleCompareMirror = onToggleCompareMirror,
+                    onResetCompareAlignment = onResetCompareAlignment,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
@@ -1140,6 +1272,7 @@ private fun SelectedLandmarkInspectorCard(
 @Composable
 private fun DraftingControlDeck(
     uiState: AtelierUiState,
+    drawingScale: DrawingScaleMetrics,
     onOpacityChange: (Float) -> Unit,
     onToggleConstruction: () -> Unit,
     onToggleLandmarks: () -> Unit,
@@ -1149,6 +1282,24 @@ private fun DraftingControlDeck(
     onUndoStroke: () -> Unit,
     onClearSketch: () -> Unit,
     onToggleInteractiveLoomisGuide: () -> Unit,
+    onToggleToolPanel: (ActiveToolPanel) -> Unit,
+    onCloseToolPanel: () -> Unit,
+    onSelectValueMapMode: (ValueMapMode) -> Unit,
+    onUpdateValueMapBias: (Float) -> Unit,
+    onTogglePlumbLine: () -> Unit,
+    onToggleFreeRuler: () -> Unit,
+    onToggleCmGrid: () -> Unit,
+    onSelectCmGridCellSize: (Float) -> Unit,
+    onToggleCmGridDiagonals: () -> Unit,
+    onPickCompareDrawing: () -> Unit,
+    onClearCompareDrawing: () -> Unit,
+    onSelectCompareViewMode: (CompareViewMode) -> Unit,
+    onUpdateCompareOpacity: (Float) -> Unit,
+    onUpdateCompareSplit: (Float) -> Unit,
+    onUpdateCompareScale: (Float) -> Unit,
+    onUpdateCompareRotation: (Float) -> Unit,
+    onToggleCompareMirror: () -> Unit,
+    onResetCompareAlignment: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1161,31 +1312,160 @@ private fun DraftingControlDeck(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "${stringResource(R.string.photo_opacity_label)} ${(uiState.photoOpacity * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+            // Contextual Tool Drawer (Value Map, cm Transfer Grid, or Paper Drawing Compare)
+            when (uiState.activeToolPanel) {
+                ActiveToolPanel.VALUE_MAP -> ValueMapToolPanel(
+                    state = uiState.valueMapState,
+                    onSelectMode = onSelectValueMapMode,
+                    onThresholdBiasChange = onUpdateValueMapBias,
+                    onClosePanel = onCloseToolPanel
                 )
-                Slider(
-                    value = uiState.photoOpacity,
-                    onValueChange = onOpacityChange,
-                    valueRange = 0f..1f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("photo_opacity_slider")
+                ActiveToolPanel.CM_GRID -> CmTransferGridToolPanel(
+                    state = uiState.cmGridState,
+                    drawingScale = drawingScale,
+                    onToggleEnabled = onToggleCmGrid,
+                    onSelectCellSizeCm = onSelectCmGridCellSize,
+                    onToggleDiagonals = onToggleCmGridDiagonals,
+                    onClosePanel = onCloseToolPanel
                 )
+                ActiveToolPanel.COMPARE -> DrawingCompareToolPanel(
+                    state = uiState.drawingCompareState,
+                    hasCompareBitmap = uiState.compareBitmap != null,
+                    onPickDrawingPhoto = onPickCompareDrawing,
+                    onClearDrawingPhoto = onClearCompareDrawing,
+                    onSelectViewMode = onSelectCompareViewMode,
+                    onOpacityChange = onUpdateCompareOpacity,
+                    onSplitFractionChange = onUpdateCompareSplit,
+                    onScaleChange = onUpdateCompareScale,
+                    onRotationChange = onUpdateCompareRotation,
+                    onToggleMirror = onToggleCompareMirror,
+                    onResetAlignment = onResetCompareAlignment,
+                    onClosePanel = onCloseToolPanel
+                )
+                ActiveToolPanel.NONE -> Unit
+            }
+
+            if (uiState.activeToolPanel == ActiveToolPanel.NONE) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.photo_opacity_label)} ${(uiState.photoOpacity * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Slider(
+                        value = uiState.photoOpacity,
+                        onValueChange = onOpacityChange,
+                        valueRange = 0f..1f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("photo_opacity_slider")
+                    )
+                }
             }
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 1. Value / Notan Shadow Map Tool
+                item {
+                    val active = uiState.valueMapState.isActive || uiState.activeToolPanel == ActiveToolPanel.VALUE_MAP
+                    FilterChip(
+                        selected = active,
+                        onClick = { onToggleToolPanel(ActiveToolPanel.VALUE_MAP) },
+                        leadingIcon = { Icon(Icons.Rounded.Contrast, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = {
+                            Text(
+                                if (uiState.valueMapState.isActive) "ظلال: ${uiState.valueMapState.mode.shortTitleAr}"
+                                else "خريطة الظل"
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("tool_chip_value_map")
+                    )
+                }
+
+                // 2a. Interactive Plumb Line Tool
+                item {
+                    FilterChip(
+                        selected = uiState.plumbLineState.enabled,
+                        onClick = onTogglePlumbLine,
+                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignCenter, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("شاقول") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onTertiary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onTertiary
+                        ),
+                        modifier = Modifier.testTag("tool_chip_plumb_line")
+                    )
+                }
+
+                // 2b. Interactive Free cm Caliper Ruler Tool
+                item {
+                    FilterChip(
+                        selected = uiState.freeRulerState.enabled,
+                        onClick = onToggleFreeRuler,
+                        leadingIcon = { Icon(Icons.Rounded.LinearScale, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("مسطرة حرة") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        modifier = Modifier.testTag("tool_chip_free_ruler")
+                    )
+                }
+
+                // 3. Labeled Centimeter Transfer Grid (A1, B2...)
+                item {
+                    val active = uiState.cmGridState.enabled || uiState.activeToolPanel == ActiveToolPanel.CM_GRID
+                    FilterChip(
+                        selected = active,
+                        onClick = { onToggleToolPanel(ActiveToolPanel.CM_GRID) },
+                        leadingIcon = { Icon(Icons.Rounded.GridOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = {
+                            Text(
+                                if (uiState.cmGridState.enabled) "شبكة ${uiState.cmGridState.cellSizeCm.roundToInt()} سم"
+                                else "شبكة سم"
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("tool_chip_cm_grid")
+                    )
+                }
+
+                // 5. Paper Drawing Compare Overlay Tool
+                item {
+                    val active = (uiState.drawingCompareState.enabled && uiState.compareBitmap != null) ||
+                        uiState.activeToolPanel == ActiveToolPanel.COMPARE
+                    FilterChip(
+                        selected = active,
+                        onClick = { onToggleToolPanel(ActiveToolPanel.COMPARE) },
+                        leadingIcon = { Icon(Icons.Rounded.Compare, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("مقارنة رسمتك") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("tool_chip_compare_drawing")
+                    )
+                }
+
                 item {
                     FilterChip(
                         selected = uiState.isInteractiveLoomisGuide,
